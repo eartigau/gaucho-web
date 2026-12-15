@@ -145,3 +145,10 @@ textarea.note-input { width: 100%; box-sizing: border-box; font: 12px "IBM Plex 
 td.notes-cell { min-width: 10vw; font-size: 11px; }
 /* the datasets in the list: narrower, on two or three lines (the user) */
 td.sets-cell { width: 15em; min-width: 15em; max-width: 15em; }
+/* the statuses of a target: icons in the list, chips on its page */
+td.status-cell { font-size: 13px; letter-spacing: 1px; white-space: nowrap; }
+td.status-cell.unsaid { opacity: 0.45; }
+.status-icons { cursor: default; }
+.status-row { margin-bottom: 4px; }
+.status-chip { font-size: 11px; }
+.note.status-change .status-icons { font-size: 13px; }

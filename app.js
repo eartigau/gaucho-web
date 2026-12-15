@@ -14,6 +14,29 @@ let INDEX = null;
 let NOTES = { objects: {}, names: {} };
 // who writes notes: a GitHub token of someone of the private repository,
 //   kept in this browser only
+// what the team says of a target (the user, 2026-12-15): several at once, each
+//   change signed and with a comment (notes/<OBJ>/status.json); "to be
+//   reviewed" until anything is said
+const STATUSES = [
+  ['review', '⏳', 'To be reviewed'],
+  ['clean', '✨', 'Clean but no signal'],
+  ['tentative', '🔭', 'Tentative signal, requires follow-up'],
+  ['dropped', '⛔', 'Dropped for RV, problematic'],
+  ['tantalizing', '👀', 'Tantalizing astrometry'],
+  ['candidate', '🎯', 'Astrometric candidate'],
+];
+const STATUS_OF = Object.fromEntries(STATUSES.map(([key, icon, label]) => [key, { icon, label }]));
+// a target's status: {now: keys, history, said: whether anyone said one}
+function statusOf(name) {
+  const got = ((NOTES.objects || {})[name] || {}).status;
+  return got && got.history && got.history.length ? { now: got.now, history: got.history, said: true } : { now: ['review'], history: [], said: false };
+}
+// the icons of some statuses, their names in the title
+function statusIcons(keys, extra = '') {
+  const known = keys.filter((k) => STATUS_OF[k]);
+  return el('span', { class: 'status-icons', title: known.map((k) => `${STATUS_OF[k].icon} ${STATUS_OF[k].label}`).join('\n') + extra },
+    known.map((k) => STATUS_OF[k].icon).join(''));
+}
 const GH_STORE = 'gaucho_github_v1';
 const GH_REPO = 'eartigau/gaucho';
 let GH = null;
@@ -173,12 +196,17 @@ async function liveNotes() {
     const blob = await ghApi(`/repos/${GH_REPO}/git/blobs/${f.sha}`);
     let said = {};
     try { said = JSON.parse(fromB64(blob.content)); } catch (err) { return; }
-    const one = objects[obj] || (objects[obj] = { notes: [], instruments: null });
-    if (file === 'instruments.json') { if ((said.off || []).length) one.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
+    const one = objects[obj] || (objects[obj] = { notes: [], instruments: null, status: null });
+    if (file === 'status.json') { const h = said.history || []; if (h.length) one.status = { now: h[h.length - 1].status || [], history: h }; }
+    else if (file === 'instruments.json') { if ((said.off || []).length) one.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
     else (said.notes || []).forEach((q) => { if (String(q.text || '').trim()) one.notes.push(Object.assign({}, q, { login: file.slice(0, -5) })); });
   }));
   Object.values(objects).forEach((one) => one.notes.sort((a, b) => String(a.made).localeCompare(String(b.made))));
   NOTES = { objects, names: Object.assign({}, NOTES.names || {}, GH ? { [GH.login]: GH.name } : {}), live: true };
+  // the names of the others, from their GitHub profiles (once each)
+  const logins = new Set();
+  Object.values(objects).forEach((one) => { one.notes.forEach((q) => logins.add(q.login)); ((one.status || {}).history || []).forEach((q) => q.by && logins.add(q.by)); });
+  await Promise.all([...logins].filter((l) => !NOTES.names[l]).map(async (l) => { const who = await ghApi(`/users/${l}`).catch(() => null); NOTES.names[l] = (who && who.name) || l; }));
 }
 const toB64 = (text) => { let out = ''; new TextEncoder().encode(text).forEach((b) => { out += String.fromCharCode(b); }); return btoa(out); };
 const fromB64 = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
@@ -187,15 +215,16 @@ const nameOf = (login) => (NOTES.names || {})[login] || (GH && GH.login === logi
 //   the repository when signed in (with each file's sha, to write it)
 async function notesOf(name) {
   const published = (NOTES.objects || {})[name] || {};
-  const out = { notes: published.notes || [], instruments: published.instruments || null, files: {}, live: false };
+  const out = { notes: published.notes || [], instruments: published.instruments || null, status: published.status || null, files: {}, live: false };
   if (!GH) return out;
   const list = await ghApi(`/repos/${GH_REPO}/contents/notes/${encodeURIComponent(name)}?ref=main`, { missingOk: true }) || [];
-  Object.assign(out, { notes: [], instruments: null, live: true });
+  Object.assign(out, { notes: [], instruments: null, status: null, live: true });
   for (const f of list.filter((q) => q.name.endsWith('.json'))) {
     const file = await ghApi(`/repos/${GH_REPO}/contents/${f.path}?ref=main`);
     const said = JSON.parse(fromB64(file.content));
     out.files[f.name] = { sha: file.sha, said };
-    if (f.name === 'instruments.json') { if ((said.off || []).length) out.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
+    if (f.name === 'status.json') { const h = said.history || []; if (h.length) out.status = { now: h[h.length - 1].status || [], history: h }; }
+    else if (f.name === 'instruments.json') { if ((said.off || []).length) out.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
     else (said.notes || []).forEach((q) => out.notes.push(Object.assign({}, q, { login: f.name.slice(0, -5) })));
   }
   out.notes.sort((a, b) => String(a.made).localeCompare(String(b.made)));
@@ -229,13 +258,14 @@ const dayOf = (iso) => (iso ? String(iso).slice(0, 16).replace('T', ' ') : '');
 //   uses (S, T: its signals; none for a target without velocities)
 async function showNotes(name, slot, S, T) {
   const list = el('div', { class: 'notes-list' });
+  const statusRow = el('div', { class: 'status-row' });
   const said = el('p', { class: 'hint' });
   const right = el('div');
   const hint = el('span', { class: 'hint' }, GH ? `writing as ${GH.name} (${GH.login}); on the site for everyone a minute or two after saving · ` : 'sign in with GitHub (top right) to write; what is shown is what was published · ', el('a', { href: '#/github', text: 'GitHub: user manual' }));
-  slot.replaceChildren(card('s12', ['Notes', hint], el('div', { class: 'notes-grid' }, el('div', {}, list, said), right)));
+  slot.replaceChildren(card('s12', ['Notes', hint], el('div', { class: 'notes-grid' }, el('div', {}, statusRow, list, said), right)));
   // what was published first; what the repository holds once read
   const published = (NOTES.objects || {})[name] || {};
-  let held = { notes: published.notes || [], instruments: published.instruments || null, files: {} };
+  let held = { notes: published.notes || [], instruments: published.instruments || null, status: published.status || null, files: {} };
   async function load() {
     try { held = await notesOf(name); } catch (err) { said.textContent = `could not read the notes: ${err.message}`; held = { notes: [], instruments: null, files: {} }; }
     draw();
@@ -246,8 +276,43 @@ async function showNotes(name, slot, S, T) {
     await load();
     liveNotes().catch(() => null);
   }
+  // the status: a chip a status, the current ones lit; a change needs a
+  //   comment, and is signed
+  function drawStatus() {
+    const now = held.status && held.status.history && held.status.history.length ? held.status.now : ['review'];
+    const picked = new Set(now);
+    const chips = STATUSES.map(([key, icon, label]) => {
+      const chip = el('button', { type: 'button', class: `button status-chip ${picked.has(key) ? 'on' : ''}`, disabled: !GH, title: label, text: `${icon} ${label}` });
+      chip.onclick = () => { if (picked.has(key)) picked.delete(key); else picked.add(key); chip.classList.toggle('on'); };
+      return chip;
+    });
+    const comment = el('input', { type: 'text', placeholder: 'a comment on the change (needed)', disabled: !GH, style: 'flex: 1; min-width: 12em' });
+    const save = GH ? el('button', { type: 'button', class: 'button on', text: 'save the status', onclick: () => {
+      const keys = STATUSES.map(([key]) => key).filter((k) => picked.has(k));
+      const why = comment.value.trim();
+      if (!keys.length) { said.textContent = 'choose one status at least'; return; }
+      if (!why) { said.textContent = 'a change of status needs a comment'; comment.focus(); return; }
+      act('saving the status', async () => {
+        const path = `notes/${encodeURIComponent(name)}/status.json`;
+        const file = await ghApi(`/repos/${GH_REPO}/contents/${path}?ref=main`, { missingOk: true });
+        const was = file ? JSON.parse(fromB64(file.content)) : { history: [] };
+        was.history = (was.history || []).concat([{ status: keys, comment: why, by: GH.login, when: stampNow() }]);
+        await writeFile(path, was, file && file.sha, `status: ${name}`);
+      });
+    } }) : null;
+    const last = held.status && held.status.history && held.status.history.length ? held.status.history[held.status.history.length - 1] : null;
+    statusRow.replaceChildren(el('div', { class: 'label', text: 'Status' }), el('div', { class: 'row' }, chips),
+      GH ? el('div', { class: 'row' }, comment, save) : null,
+      el('p', { class: 'hint', text: last ? `set by ${nameOf(last.by)} (${last.by}), ${dayOf(last.when)}: ${last.comment}` : 'to be reviewed: no status said yet' }));
+  }
   function draw() {
-    const items = held.notes.map((q) => {
+    drawStatus();
+    const changes = ((held.status || {}).history || []).map((q) => Object.assign({ kind: 'status', made: q.when, login: q.by }, q));
+    const items = [...held.notes, ...changes].sort((a, b) => String(a.made).localeCompare(String(b.made))).map((q) => {
+      if (q.kind === 'status') {
+        return el('div', { class: 'note status-change' }, el('div', { class: 'row' }, el('span', { class: 'who', text: nameOf(q.login) }), el('span', { class: 'hint', text: `${q.login}, ${dayOf(q.made)}, status:` }),
+          statusIcons(q.status || []), el('span', { class: 'hint', text: (q.status || []).map((k) => (STATUS_OF[k] || {}).label).filter(Boolean).join(', ') })), el('div', { class: 'note-text', text: q.comment }));
+      }
       const mine = GH && q.login === GH.login;
       const text = el('div', { class: 'note-text', text: q.text });
       const tools = mine ? el('span', { class: 'row' },
@@ -339,6 +404,12 @@ function showGitHubManual() {
         li('Write, then "add the note". It is signed with your GitHub name and the date.'),
         li('"edit" and "delete" show on your own notes only. Nobody else may change them: should someone try (outside this page), the repository undoes it.'),
         li('Everyone reading the site sees a new note a minute or two after it is saved; the list of the objects has a column "notes", and its filter searches them.'))),
+    card('s12', ['Status of a target'],
+      el('p', { class: 'hint', text: 'What the team says of a target, shown as icons in the list (column "status", searched by its filter) and on top of the card "Notes". Several at once; a change needs a comment, and is signed and dated like a note; every change is kept, nobody can rewrite one.' }),
+      el('div', { class: 'tiles' }, STATUSES.map(([key, icon, label]) => el('div', { class: 'stat' }, el('div', { class: 'value', text: icon }), el('div', { class: 'sub', text: label + (key === 'review' ? ' (until anything is said)' : '') })))),
+      el('ol', { class: 'notes' },
+        li('On a target\'s page, card "Notes": click the statuses to light or put out (several may be lit).'),
+        li('Write the comment that goes with the change (needed), then "save the status".'))),
     card('s6', ['4. Instruments of the analysis'],
       el('ol', { class: 'notes' },
         li('The right part of the card "Notes": a box per instrument of the analysis of the velocities, ticked when it is used.'),
@@ -583,7 +654,7 @@ function showIndex() {
     card('s12', ['Objects', samples, filter, instSelect, ruweInput, rejButtons, count], wrap)));
 
   const columns = [
-    ['object', 'object'], ['notes', 'notes'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
+    ['object', 'object'], ['status', 'status'], ['notes', 'notes'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
     ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected']];
   function value(r, key) {
@@ -602,6 +673,7 @@ function showIndex() {
     if (key === 'ruwe') return r.astro && r.astro.ruwe ? r.astro.ruwe : Infinity;
     if (key === 'rejected') return r.rejected ? r.rejected.category : '~';
     if (key === 'notes') return -notesFor(r.object).length;
+    if (key === 'status') return statusOf(r.object).now.map((k) => STATUSES.findIndex((q) => q[0] === k)).sort().join(',');
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
     return r[key];
@@ -613,7 +685,7 @@ function showIndex() {
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
     let list = rows.filter(SHOW[SHOWN][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', (r.planets || []).length ? 'planet published' : '', ...(r.planets || []).map((p) => p.name), ...(r.signals || []).map((q) => READ[q.reading][0]), ...(r.census ? r.census.members : []),
-      ...r.datasets.map((d) => d.label), r.rejected ? `rejected ${r.rejected.category}` : '', ...notesFor(r.object).map((q) => `${q.text} ${nameOf(q.login)}`)].join(' ').toLowerCase().includes(w)));
+      ...r.datasets.map((d) => d.label), r.rejected ? `rejected ${r.rejected.category}` : '', ...notesFor(r.object).map((q) => `${q.text} ${nameOf(q.login)}`), ...statusOf(r.object).now.map((k) => STATUS_OF[k] ? STATUS_OF[k].label : '')].join(' ').toLowerCase().includes(w)));
     if (INST) list = list.filter((r) => instrumentsOf(r).has(INST));
     const most = parseFloat(RUWE_MAX);
     if (Number.isFinite(most)) list = list.filter((r) => r.astro && r.astro.ruwe && r.astro.ruwe <= most);
@@ -637,7 +709,9 @@ function showIndex() {
         title: d.stats ? `${d.stats.n} points, ${d.stats.nights} nights, robust rms ${fmt(d.stats.robust, 2)} m/s` : (d.state || ''),
         text: d.label + (d.stats ? ` ${d.stats.nights}` : '') }));
       const go = r.has_page || r.astro || r.rotation || r.visibility ? el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object }) : el('span', { text: r.object });
-      return el('tr', {}, el('td', {}, go), notesCell(r.object), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
+      const st = statusOf(r.object), lastChange = st.history[st.history.length - 1];
+      const statusCell = el('td', { class: `status-cell ${st.said ? '' : 'unsaid'}` }, statusIcons(st.now, lastChange ? `\n\n${nameOf(lastChange.by)}, ${dayOf(lastChange.when)}: ${lastChange.comment}` : '\n\nnothing said yet'));
+      return el('tr', {}, el('td', {}, go), statusCell, notesCell(r.object), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
         el('td', { class: 'num', title: r.census ? r.census.members.join(' + ') : null,
           text: r.census ? (r.census.mass ? fmt(r.census.mass, 3) : 'BD') : '' }),
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
