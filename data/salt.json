@@ -1,0 +1,6 @@
+{
+ "cipher": "AES-GCM",
+ "kdf": "PBKDF2-SHA256",
+ "rounds": 250000,
+ "salt": "xgEDUYVt3OLdoUjf4DbOxQ=="
+}
