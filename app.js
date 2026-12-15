@@ -859,7 +859,7 @@ async function showObject(name) {
     T ? signalsCard(T, S, (p) => { pgSelect.value = '__all'; OPTS.period = p; periodInput.value = sig(p, 7); drawPeriodogram(); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }) : null,
     card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot, winPlot, winSaid),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
-    card('s12', ['Periodogram of DTEMP', el('span', { class: 'hint', text: 'LBL\'s temperature indicator (Artigau et al. 2024), night by night, each instrument that has it in its own plot: GLS from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; orange: the rotation periods' })], dtempPlot, dtempSaid),
+    card('s12', ['Periodogram of DTEMP', el('span', { class: 'hint', text: 'LBL\'s temperature indicator (Artigau et al. 2024), night by night, each instrument that has it in its own plot: GLS from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; pink: the rotation periods' })], dtempPlot, dtempSaid),
     card('s12', ['Folded, one instrument at a time', el('span', { class: 'hint', text: 'the fold above, at its period, each instrument in its own plot so that none hides another' })], eachGrid, eachSaid),
     gpSlot,
     photSlot,
@@ -1258,7 +1258,7 @@ async function showObject(name) {
     const marks = [];
     (T ? T.signals : []).forEach((q, k) => { if (!q.trend) marks.push([q.period, '#6ce2ad', 'dot', `s${k + 1}`]); });
     (row.planets || []).forEach((p) => { if (p.period) marks.push([p.period, 'rgba(232,238,248,0.6)', 'solid', p.name.split(' ').pop()]); });
-    groupPeriods((row.rotation || []).filter((q) => !q.doubt)).forEach((q) => marks.push([q.period, '#ffb454', 'dash', 'rot']));
+    groupPeriods((row.rotation || []).filter((q) => !q.doubt)).forEach((q) => marks.push([q.period, '#ff7a90', 'dash', 'rot']));
     got.forEach(({ d, i, col, g }, k) => {
       const ya = k ? `y${k + 1}` : 'y', top = 1 - k * (h + gap);
       axes[k ? `yaxis${k + 1}` : 'yaxis'] = { domain: [top - h, top], rangemode: 'tozero', title: { text: 'power', font: { size: 9 } }, tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)' };
