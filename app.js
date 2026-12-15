@@ -145,6 +145,11 @@ async function githubSignIn() {
     const me = await ghApi('/user');
     const repo = await ghApi(`/repos/${GH_REPO}`);
     if (!repo.permissions || !repo.permissions.push) throw new Error(`this token may not write in ${GH_REPO}`);
+    // a fine-grained token sees the repository without its files: its
+    //   permission Contents (Read and write) is needed
+    await ghApi(`/repos/${GH_REPO}/contents/notes/README.md?ref=main`).catch((err) => {
+      throw new Error(err.status === 403 ? 'this token cannot read the repository\'s files: give it the permission "Contents: Read and write" (github.com/settings/personal-access-tokens, Edit)' : err.message);
+    });
     GH = { token: GH.token, login: me.login, name: me.name || me.login };
     localStorage.setItem(GH_STORE, JSON.stringify(GH));
   } catch (err) { GH = null; alert(`GitHub: ${err.message}`); }
