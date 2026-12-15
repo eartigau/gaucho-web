@@ -1650,8 +1650,10 @@ async function showVisibility(name, slot) {
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   const traces = [];
   for (const site of V.sites) {
-    traces.push({ x: V.dates, y: V.dark[site], type: 'scatter', mode: 'lines', name: `${site}, dark hours`, showlegend: false, line: { width: 1, dash: 'dot', color: SITE_COLOUR[site] }, hoverinfo: 'skip' });
-    traces.push({ x: V.dates, y: mine[site].hours, type: 'scatter', mode: 'lines', name: site, line: { width: 2, color: SITE_COLOUR[site] }, fill: 'tozeroy', fillcolor: SITE_COLOUR[site] + '22', customdata: V.dark[site], hovertemplate: `${site}: %{y:.1f} h of %{customdata:.1f} h of dark<extra></extra>` });
+    // every night drawn (Plotly simplifies a line that is nearly straight
+    //   into a few chords: corners a month apart, the user saw, 2026-12-15)
+    traces.push({ x: V.dates, y: V.dark[site], type: 'scatter', mode: 'lines', name: `${site}, dark hours`, showlegend: false, line: { width: 1, dash: 'dot', color: SITE_COLOUR[site], simplify: false }, hoverinfo: 'skip' });
+    traces.push({ x: V.dates, y: mine[site].hours, type: 'scatter', mode: 'lines', name: site, line: { width: 2, color: SITE_COLOUR[site], simplify: false }, fill: 'tozeroy', fillcolor: SITE_COLOUR[site] + '22', customdata: V.dark[site], hovertemplate: `${site}: %{y:.1f} h of %{customdata:.1f} h of dark<extra></extra>` });
   }
   Plotly.react(plot, traces, layout({ hovermode: 'x unified', margin: { l: 40, r: 8, t: 6, b: 28 }, xaxis: { type: 'date', tickformat: '%b', hoverformat: 'the night of %d %b %Y' }, yaxis: { rangemode: 'tozero', title: { text: 'hours', font: { size: 10 } } } }), PLOT_CONFIG);
 }
