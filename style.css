@@ -143,3 +143,5 @@ textarea.note-input { width: 100%; box-sizing: border-box; font: 12px "IBM Plex 
 .inst-list label { display: inline-flex; align-items: center; gap: 3px; font: 11px "IBM Plex Mono", monospace; }
 /* the notes in the list: a tenth of the page at least (the user, 2026-12-15) */
 td.notes-cell { min-width: 10vw; font-size: 11px; }
+/* the datasets in the list: narrower, on two or three lines (the user) */
+td.sets-cell { width: 15em; min-width: 15em; max-width: 15em; }

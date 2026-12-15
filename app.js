@@ -643,7 +643,7 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)),
+        el('td', { class: 'wrap sets-cell' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)),
         el('td', { class: 'num', title: 'renormalised unit weight error of Gaia DR4\'s five-parameter solution (above about 1.4: more than one star, or a companion pulling it)', text: r.astro && r.astro.ruwe ? fmt(r.astro.ruwe, 2) : '' }),
         el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
