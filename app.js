@@ -301,9 +301,9 @@ async function showNotes(name, slot, S, T) {
       });
     } }) : null;
     const last = held.status && held.status.history && held.status.history.length ? held.status.history[held.status.history.length - 1] : null;
-    statusRow.replaceChildren(el('div', { class: 'label', text: 'Status' }), el('div', { class: 'row' }, chips),
+    statusRow.replaceChildren(...[el('div', { class: 'label', text: 'Status' }), el('div', { class: 'row' }, chips),
       GH ? el('div', { class: 'row' }, comment, save) : null,
-      el('p', { class: 'hint', text: last ? `set by ${nameOf(last.by)} (${last.by}), ${dayOf(last.when)}: ${last.comment}` : 'to be reviewed: no status said yet' }));
+      el('p', { class: 'hint', text: last ? `set by ${nameOf(last.by)} (${last.by}), ${dayOf(last.when)}: ${last.comment}` : 'to be reviewed: no status said yet' })].filter(Boolean));
   }
   function draw() {
     drawStatus();
@@ -337,14 +337,17 @@ async function showNotes(name, slot, S, T) {
   }
   function drawInstruments() {
     if (!T) { right.replaceChildren(el('p', { class: 'hint', text: 'No analysis of the velocities yet: no instrument to choose.' })); return; }
-    const off = new Set((held.instruments || {}).off || []);
+    // the choice, when this page knows it (read in the repository, or
+    //   published); else what the analysis as published left out
+    const known = held.live || !!((NOTES.objects || {})[name]);
+    const off = new Set(known ? (held.instruments || {}).off || [] : S.left_out || []);
     const names = [...new Set([...T.names, ...off])].sort();
     const boxes = names.map((n) => { const box = el('input', { type: 'checkbox', disabled: !GH }); box.checked = !off.has(n); box.dataset.name = n; return box; });
     const why = el('input', { type: 'text', placeholder: 'why (with the choice)', value: (held.instruments || {}).why || '', disabled: !GH, style: 'width: 100%' });
     const used = new Set(S.left_out || []);
-    const pending = [...off].some((n) => !used.has(n)) || [...used].some((n) => !off.has(n));
+    const pending = known && ([...off].some((n) => !used.has(n)) || [...used].some((n) => !off.has(n)));
     const choice = held.instruments;
-    right.replaceChildren(
+    right.replaceChildren(...[
       el('div', { class: 'label', text: 'Instruments of the analysis of the velocities' }),
       el('div', { class: 'inst-list' }, names.map((n, k) => el('label', { title: T.names.includes(n) ? 'in the analysis as published' : 'left out of the analysis as published' }, boxes[k], el('span', { text: n })))),
       why,
@@ -356,7 +359,7 @@ async function showNotes(name, slot, S, T) {
         act('saving the choice', () => (leave.length ? writeFile(path, { off: leave, why: why.value.trim(), set: stampNow(), by: GH.login }, file && file.sha, `instruments: ${name}`)
           : writeFile(path, null, file.sha, `instruments: ${name}`)));
       } }) : null,
-      el('p', { class: 'hint', text: `${choice ? `left out by ${nameOf(choice.by)} (${choice.by}), ${dayOf(choice.set)}${choice.why ? `: ${choice.why}` : ''}. ` : 'every instrument used. '}${pending ? 'Waiting for rali: the signals, the GP periodogram, kima with Gaia DR4 and the completeness of this star are made again with the choice (minutes for the signals, hours for kima and the completeness).' : 'The analysis as published follows this choice.'}` }));
+      el('p', { class: 'hint', text: `${choice ? `left out by ${nameOf(choice.by)} (${choice.by}), ${dayOf(choice.set)}${choice.why ? `: ${choice.why}` : ''}. ` : known ? 'every instrument used. ' : ''}${pending ? 'Waiting for rali: the signals, the GP periodogram, kima with Gaia DR4 and the completeness of this star are made again with the choice (minutes for the signals, hours for kima and the completeness).' : (S.left_out || []).length ? `The analysis as published leaves out ${S.left_out.join(', ')}.` : 'The analysis as published uses every instrument.'}` })].filter(Boolean));
   }
   draw();
   if (GH) await load();

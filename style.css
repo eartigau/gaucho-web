@@ -148,6 +148,7 @@ td.sets-cell { width: 15em; min-width: 15em; max-width: 15em; }
 /* the statuses of a target: icons in the list, chips on its page */
 td.status-cell { font-size: 13px; letter-spacing: 1px; white-space: nowrap; }
 td.status-cell.unsaid { opacity: 0.45; }
+.status-icons, .status-chip { font-family: "Space Grotesk", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 .status-icons { cursor: default; }
 .status-row { margin-bottom: 4px; }
 .status-chip { font-size: 11px; }
