@@ -77,7 +77,9 @@ async function decryptJSON(path, key = KEY) {
   return JSON.parse(new TextDecoder().decode(await decrypt(path, key)));
 }
 
-async function open(key) {
+// (not called open: a function of the page's top level would be window.open,
+//   which the PDF buttons need)
+async function unlock(key) {
   INDEX = await decryptJSON('data/index.bin', key);
   KEY = key;
   NOTES = await decryptJSON('data/notes.bin', key).catch(() => ({ objects: {}, names: {} }));
@@ -95,7 +97,7 @@ async function start() {
     $('gate_said').textContent = 'opening...';
     try {
       const key = await keyFromPassword($('password').value);
-      await open(key);
+      await unlock(key);
       await remember(key);
       $('gate_said').textContent = '';
     } catch (err) {
@@ -106,7 +108,7 @@ async function start() {
   window.addEventListener('hashchange', route);
   const key = await remembered().catch(() => null);
   if (key) {
-    try { await open(key); return; } catch (err) { localStorage.removeItem(KEY_STORE); }
+    try { await unlock(key); return; } catch (err) { localStorage.removeItem(KEY_STORE); }
   }
   $('gate').hidden = false;
 }
@@ -828,6 +830,8 @@ async function showObject(name) {
   const indPg = el('div', { class: 'plot short', id: 'ind_pg' });
   const indPgSaid = el('p', { class: 'hint' });
   const eachGrid = el('div', { class: 'fold-grid' });
+  const dtempPlot = el('div', { class: 'plot', id: 'dtemp_pg' });
+  const dtempSaid = el('p', { class: 'hint' });
   const eachSaid = el('p', { class: 'hint' });
   pgSelect.append(el('option', { value: '__all', text: 'every dataset together' }));
   sets.forEach((d, i) => pgSelect.append(el('option', { value: String(i), text: d.label })));
@@ -855,6 +859,7 @@ async function showObject(name) {
     T ? signalsCard(T, S, (p) => { pgSelect.value = '__all'; OPTS.period = p; periodInput.value = sig(p, 7); drawPeriodogram(); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }) : null,
     card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot, winPlot, winSaid),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
+    card('s12', ['Periodogram of DTEMP', el('span', { class: 'hint', text: 'LBL\'s temperature indicator (Artigau et al. 2024), night by night, each instrument that has it in its own plot: GLS from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; orange: the rotation periods' })], dtempPlot, dtempSaid),
     card('s12', ['Folded, one instrument at a time', el('span', { class: 'hint', text: 'the fold above, at its period, each instrument in its own plot so that none hides another' })], eachGrid, eachSaid),
     gpSlot,
     photSlot,
@@ -1135,7 +1140,8 @@ async function showObject(name) {
     const d = sets[OPTS.indset || 0];
     if (!d) return;
     const s = seriesOf(d, OPTS.per, OPTS.flavour) || {};
-    const cols = Object.keys(s.columns || {}).filter((c) => !['rjd', 'vrad', 'svrad'].includes(c) && !/^s[A-Z]|^s(d2v|d3v|dW|fwhm|bis|contrast|rhk|halpha|dlw)$|^sig_|^svrad_/.test(c));
+    // d3v is not an indicator of activity (the user, 2026-12-15)
+    const cols = Object.keys(s.columns || {}).filter((c) => !['rjd', 'vrad', 'svrad', 'd3v'].includes(c) && !/^s[A-Z]|^s(d2v|d3v|dW|fwhm|bis|contrast|rhk|halpha|dlw)$|^sig_|^svrad_/.test(c));
     indCol.replaceChildren(...cols.map((c) => el('option', { value: c, text: c })));
     if (!cols.includes(OPTS.indicator)) OPTS.indicator = cols.find((c) => /^DTEMP\d+$/.test(c)) || cols[0] || null;
     indCol.value = OPTS.indicator || '';
@@ -1226,7 +1232,53 @@ async function showObject(name) {
     }
   }
 
-  function drawAll() { drawHistograms(); drawRV(); drawPeriodogram(); drawFold(); fillIndicators(); drawIndicator(); }
+  // the GLS of DTEMP of every dataset that has it, one below the other
+  function drawDtemp() {
+    const got = [];
+    sets.forEach((d, i) => {
+      const s = seriesOf(d, 'night', OPTS.flavour);
+      const col = s && Object.keys(s.columns || {}).find((c) => /^DTEMP\d+$/.test(c));
+      if (!col) return;
+      const a = arrays(s, col, 's' + col);
+      const span = a.t.length ? Math.max(...a.t) - Math.min(...a.t) : 0;
+      const g = span > 3 ? glsOf(a.t, a.v, a.e, 1.1, Math.max(10, 3 * span)) : null;
+      if (g) got.push({ d, i, col, g });
+    });
+    if (!got.length) {
+      dtempPlot.style.height = '60px';
+      Plotly.react(dtempPlot, [], layout({ margin: { l: 8, r: 8, t: 4, b: 4 }, xaxis: { visible: false }, yaxis: { visible: false },
+        annotations: [{ text: 'no DTEMP for this star yet: rali measures it run by run (Dec 15-16)', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG);
+      dtempSaid.textContent = '';
+      return;
+    }
+    const n = got.length, gap = 0.06, h = (1 - gap * (n - 1)) / n;
+    const hi = Math.max(...got.map((q) => q.g.x[q.g.x.length - 1]));
+    dtempPlot.style.height = `${Math.max(220, 50 + 150 * n)}px`;
+    const traces = [], shapes = [], notes = [], axes = {};
+    const marks = [];
+    (T ? T.signals : []).forEach((q, k) => { if (!q.trend) marks.push([q.period, '#6ce2ad', 'dot', `s${k + 1}`]); });
+    (row.planets || []).forEach((p) => { if (p.period) marks.push([p.period, 'rgba(232,238,248,0.6)', 'solid', p.name.split(' ').pop()]); });
+    groupPeriods((row.rotation || []).filter((q) => !q.doubt)).forEach((q) => marks.push([q.period, '#ffb454', 'dash', 'rot']));
+    got.forEach(({ d, i, col, g }, k) => {
+      const ya = k ? `y${k + 1}` : 'y', top = 1 - k * (h + gap);
+      axes[k ? `yaxis${k + 1}` : 'yaxis'] = { domain: [top - h, top], rangemode: 'tozero', title: { text: 'power', font: { size: 9 } }, tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)' };
+      traces.push({ x: g.x, y: g.y, type: 'scatter', mode: 'lines', xaxis: 'x', yaxis: ya, line: { width: 1, color: colourOf(i) }, showlegend: false, hovertemplate: `${d.label} ${col}<br>P %{x:.4f} d<br>power %{y:.3f}<extra></extra>` });
+      g.levels.forEach((y) => shapes.push({ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: ya, y0: y, y1: y, line: { dash: 'dash', width: 1, color: '#ffb454' } }));
+      marks.forEach(([x, colour, dash, label]) => {
+        if (x < 1.1 || x > hi) return;
+        shapes.push({ type: 'line', xref: 'x', yref: `${ya} domain`, x0: x, x1: x, y0: 0, y1: 1, line: { width: 1, dash, color: colour } });
+        if (!k) notes.push({ text: label, showarrow: false, x: Math.log10(x), xref: 'x', y: 1, yref: `${ya} domain`, xanchor: 'left', yanchor: 'top', font: { size: 9 } });
+      });
+      const best = topPeaks(g.x, g.y, 1)[0];
+      notes.push({ text: `${d.label} ${col}, ${g.n} nights${best === undefined ? '' : `: highest ${sig(g.x[best], 5)} d, power ${fmt(g.y[best], 2)}${g.y[best] > g.levels[0] ? ' (above 1 % false alarm)' : ''}`}`,
+        showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10 } });
+    });
+    Plotly.react(dtempPlot, traces, layout(Object.assign({ shapes, annotations: notes, hovermode: 'closest', margin: { l: 44, r: 8, t: 6, b: 32 },
+      xaxis: { type: 'log', range: [Math.log10(1.1), Math.log10(hi)], anchor: n > 1 ? `y${n}` : 'y', title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, axes)), PLOT_CONFIG);
+    dtempSaid.textContent = `${OPTS.flavour === 'pca2d' ? 'after PCA2D' : 'as delivered'} (as chosen above); weighted by the errors of DTEMP`;
+  }
+
+  function drawAll() { drawHistograms(); drawRV(); drawPeriodogram(); drawFold(); drawDtemp(); fillIndicators(); drawIndicator(); }
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   OPTS.indset = 0;
   drawAll();
