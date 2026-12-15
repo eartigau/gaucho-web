@@ -85,6 +85,7 @@ async function unlock(key) {
   NOTES = await decryptJSON('data/notes.bin', key).catch(() => ({ objects: {}, names: {} }));
   try { GH = JSON.parse(localStorage.getItem(GH_STORE)); } catch (err) { GH = null; }
   drawGitHub();
+  await liveNotes().catch(() => null);
   $('gate').hidden = true;
   $('logout').hidden = false;
   $('updated').textContent = 'updated ' + (INDEX.updated || '').replace('T', ' ').slice(0, 16);
@@ -157,7 +158,27 @@ async function githubSignIn() {
     localStorage.setItem(GH_STORE, JSON.stringify(GH));
   } catch (err) { GH = null; alert(`GitHub: ${err.message}`); }
   drawGitHub();
+  await liveNotes().catch(() => null);
   route();
+}
+// every note of the repository, read now (one signed in sees what was just
+//   written, before the Action publishes it): NOTES.objects made again
+async function liveNotes() {
+  if (!GH) return;
+  const tree = await ghApi(`/repos/${GH_REPO}/git/trees/main?recursive=1`);
+  const files = (tree.tree || []).filter((f) => f.type === 'blob' && /^notes\/[^/]+\/[^/]+\.json$/.test(f.path));
+  const objects = {};
+  await Promise.all(files.map(async (f) => {
+    const [, obj, file] = f.path.split('/');
+    const blob = await ghApi(`/repos/${GH_REPO}/git/blobs/${f.sha}`);
+    let said = {};
+    try { said = JSON.parse(fromB64(blob.content)); } catch (err) { return; }
+    const one = objects[obj] || (objects[obj] = { notes: [], instruments: null });
+    if (file === 'instruments.json') { if ((said.off || []).length) one.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
+    else (said.notes || []).forEach((q) => { if (String(q.text || '').trim()) one.notes.push(Object.assign({}, q, { login: file.slice(0, -5) })); });
+  }));
+  Object.values(objects).forEach((one) => one.notes.sort((a, b) => String(a.made).localeCompare(String(b.made))));
+  NOTES = { objects, names: Object.assign({}, NOTES.names || {}, GH ? { [GH.login]: GH.name } : {}), live: true };
 }
 const toB64 = (text) => { let out = ''; new TextEncoder().encode(text).forEach((b) => { out += String.fromCharCode(b); }); return btoa(out); };
 const fromB64 = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
@@ -223,6 +244,7 @@ async function showNotes(name, slot, S, T) {
     said.textContent = `${what}...`;
     try { await work(); said.textContent = `${what}: done; the site shows it to everyone in a minute or two`; } catch (err) { said.textContent = `${what}: ${err.message}`; }
     await load();
+    liveNotes().catch(() => null);
   }
   function draw() {
     const items = held.notes.map((q) => {
@@ -479,11 +501,11 @@ const REJECTED = { confirmed: ['our data and the catalogues agree', 'warn'], cor
 const notesFor = (name) => ((NOTES.objects || {})[name] || {}).notes || [];
 function notesCell(name) {
   const notes = notesFor(name);
-  if (!notes.length) return el('td', {});
+  if (!notes.length) return el('td', { class: 'notes-cell' });
   const last = notes[notes.length - 1];
   const off = (((NOTES.objects || {})[name] || {}).instruments || {}).off || [];
-  return el('td', { class: 'wrap', title: notes.map((q) => `${nameOf(q.login)}, ${dayOf(q.made)}: ${q.text}`).join('\n\n') + (off.length ? `\n\nleft out: ${off.join(', ')}` : '') },
-    el('span', { class: 'badge', text: `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}` }), el('span', { class: 'hint', text: ` ${last.text.slice(0, 40)}${last.text.length > 40 ? '…' : ''}` }));
+  return el('td', { class: 'wrap notes-cell', title: notes.map((q) => `${nameOf(q.login)}, ${dayOf(q.made)}: ${q.text}`).join('\n\n') + (off.length ? `\n\nleft out: ${off.join(', ')}` : '') },
+    el('span', { class: 'badge', text: `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}` }), el('span', { text: ` ${nameOf(last.login)}: ${last.text.slice(0, 200)}${last.text.length > 200 ? '…' : ''}` }));
 }
 // and in a tile of its page: the reason, what checked it in full
 function rejectedTile(q) {
@@ -561,9 +583,9 @@ function showIndex() {
     card('s12', ['Objects', samples, filter, instSelect, ruweInput, rejButtons, count], wrap)));
 
   const columns = [
-    ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
+    ['object', 'object'], ['notes', 'notes'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected'], ['notes', 'notes']];
+    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -615,7 +637,7 @@ function showIndex() {
         title: d.stats ? `${d.stats.n} points, ${d.stats.nights} nights, robust rms ${fmt(d.stats.robust, 2)} m/s` : (d.state || ''),
         text: d.label + (d.stats ? ` ${d.stats.nights}` : '') }));
       const go = r.has_page || r.astro || r.rotation || r.visibility ? el('a', { href: `#/o/${encodeURIComponent(r.object)}`, text: r.object }) : el('span', { text: r.object });
-      return el('tr', {}, el('td', {}, go), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
+      return el('tr', {}, el('td', {}, go), notesCell(r.object), el('td', { text: r.spt || '' }), el('td', { class: 'num', text: fmt(r.teff, 0) }),
         el('td', { class: 'num', title: r.census ? r.census.members.join(' + ') : null,
           text: r.census ? (r.census.mass ? fmt(r.census.mass, 3) : 'BD') : '' }),
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
@@ -625,7 +647,7 @@ function showIndex() {
         el('td', { class: 'num', title: 'renormalised unit weight error of Gaia DR4\'s five-parameter solution (above about 1.4: more than one star, or a companion pulling it)', text: r.astro && r.astro.ruwe ? fmt(r.astro.ruwe, 2) : '' }),
         el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
-        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state), el('td', {}, rejectedPill(r.rejected)), notesCell(r.object));
+        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state), el('td', {}, rejectedPill(r.rejected)));
     });
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)));
   }

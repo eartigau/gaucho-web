@@ -141,3 +141,5 @@ table.data.rates td .hint { margin: 0; }
 textarea.note-input { width: 100%; box-sizing: border-box; font: 12px "IBM Plex Mono", monospace; background: rgba(4, 8, 16, 0.8); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; margin: 3px 0; }
 .inst-list { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 3px 0; }
 .inst-list label { display: inline-flex; align-items: center; gap: 3px; font: 11px "IBM Plex Mono", monospace; }
+/* the notes in the list: a tenth of the page at least (the user, 2026-12-15) */
+td.notes-cell { min-width: 10vw; font-size: 11px; }
