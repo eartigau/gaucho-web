@@ -119,6 +119,7 @@ function route() {
   else if (hash === '#/completeness') showCompleteness();
   else if (hash === '#/detections') showDetections();
   else if (hash === '#/constraints') showConstraints();
+  else if (hash === '#/github') showGitHubManual();
   else showIndex();
 }
 
@@ -138,7 +139,7 @@ async function ghApi(path, options = {}) {
   return answer.status === 204 ? null : answer.json();
 }
 async function githubSignIn() {
-  const token = prompt(`A GitHub token of yours that may write in ${GH_REPO} (a classic token with the "repo" scope). It stays in this browser only.`);
+  const token = prompt(`Paste a GitHub token of yours that may write in ${GH_REPO} (how to make one: the page "GitHub: user manual", #/github). It stays in this browser only.`);
   if (!token) return;
   GH = { token: token.trim() };
   try {
@@ -207,7 +208,7 @@ async function showNotes(name, slot, S, T) {
   const list = el('div', { class: 'notes-list' });
   const said = el('p', { class: 'hint' });
   const right = el('div');
-  const hint = el('span', { class: 'hint', text: GH ? `writing as ${GH.name} (${GH.login}); on the site for everyone a minute or two after saving` : 'sign in with GitHub (top right) to write; what is shown is what was published' });
+  const hint = el('span', { class: 'hint' }, GH ? `writing as ${GH.name} (${GH.login}); on the site for everyone a minute or two after saving · ` : 'sign in with GitHub (top right) to write; what is shown is what was published · ', el('a', { href: '#/github', text: 'GitHub: user manual' }));
   slot.replaceChildren(card('s12', ['Notes', hint], el('div', { class: 'notes-grid' }, el('div', {}, list, said), right)));
   // what was published first; what the repository holds once read
   const published = (NOTES.objects || {})[name] || {};
@@ -270,6 +271,56 @@ async function showNotes(name, slot, S, T) {
   }
   draw();
   if (GH) await load();
+}
+
+// the page that tells how to sign in with GitHub, write notes and choose
+//   instruments (the user, 2026-12-15: "il faut que ce soit clair")
+function showGitHubManual() {
+  const view = $('view');
+  const a = (href, text) => el('a', { href, target: '_blank', text });
+  const li = (...kids) => el('li', {}, ...kids);
+  const status = GH ? `You are signed in as ${GH.name} (${GH.login}).` : 'You are not signed in with GitHub in this browser.';
+  view.replaceChildren(el('div', { class: 'grid' },
+    card('s12', [el('a', { href: '#/', text: '← all objects' }), 'GitHub: user manual', el('span', { class: 'hint', text: status })],
+      el('p', { text: 'Reading this site needs only its password. Writing on it (notes on a target, the instruments of its analysis of the velocities) needs GitHub: what is written goes into the private repository eartigau/gaucho, signed with your GitHub name, so you must be one of its collaborators (ask Étienne Artigau to be added, then accept the invitation GitHub e-mails you, or at github.com/eartigau/gaucho/invitations).' })),
+    card('s6', ['1. Make a token'],
+      el('p', { class: 'hint', text: 'A token is a password for programs, that you make on GitHub and can revoke at any time.' }),
+      el('div', { class: 'label', text: 'You are a collaborator of eartigau/gaucho (the usual case): a classic token' }),
+      el('ol', { class: 'notes' },
+        li('Open ', a('https://github.com/settings/tokens/new?scopes=repo&description=GAUCHO%20notes', 'github.com/settings/tokens/new'), ' (the link fills the name, "GAUCHO notes", and ticks the scope "repo").'),
+        li('Choose an expiration (90 days, say; you will make another one then).'),
+        li('Leave the scope "repo" ticked, nothing else; click "Generate token" at the bottom.'),
+        li('Copy the token (it starts with ghp_). GitHub shows it only once.')),
+      el('p', { class: 'hint' }, 'Why not a fine-grained token: GitHub does not let one act on a repository of someone else\'s account as its collaborator (', a('https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens', 'GitHub\'s documentation'), '). A classic token with "repo" opens every private repository of yours: keep it in this browser only, and revoke it at ', a('https://github.com/settings/tokens', 'github.com/settings/tokens'), ' when you no longer need it.'),
+      el('div', { class: 'label', text: 'You own eartigau/gaucho: a fine-grained token, narrower' }),
+      el('ol', { class: 'notes' },
+        li('Open ', a('https://github.com/settings/personal-access-tokens/new', 'github.com/settings/personal-access-tokens/new'), '; a name, an expiration.'),
+        li('Repository access: "Only select repositories", then eartigau/gaucho (check that it shows under the menu).'),
+        li('Repository permissions: "Add permissions", Contents, set to "Read and write" (Metadata, read-only, comes by itself).'),
+        li('"Generate token"; copy it (github_pat_...).'))),
+    card('s6', ['2. Sign in on this site'],
+      el('ol', { class: 'notes' },
+        li('Click "GitHub: sign in", at the top right of the page.'),
+        li('Paste the token; OK. The site checks with GitHub that it may write in eartigau/gaucho and read its files; the button then shows your login.'),
+        li('To sign out (and forget the token in this browser): click that button again.')),
+      el('p', { class: 'hint', text: 'The token stays in this browser (its local storage), and goes nowhere but to api.github.com. Another browser or computer: sign in there too.' }),
+      el('div', { class: 'label', text: 'If the site says' }),
+      el('ul', { class: 'notes' },
+        li(el('strong', { text: '"this token may not write in eartigau/gaucho"' }), ': you are not a collaborator yet, or you have not accepted the invitation.'),
+        li(el('strong', { text: '"cannot read the repository\'s files"' }), ': a fine-grained token without the permission Contents: Edit it (Contents: Read and write), then sign in again.'),
+        li(el('strong', { text: '"GitHub 401: Bad credentials"' }), ': the token expired or was revoked: make another one, sign out and in.'))),
+    card('s6', ['3. Notes'],
+      el('ol', { class: 'notes' },
+        li('Open a target (a row of the list). Its card "Notes" is right under its name.'),
+        li('Write, then "add the note". It is signed with your GitHub name and the date.'),
+        li('"edit" and "delete" show on your own notes only. Nobody else may change them: should someone try (outside this page), the repository undoes it.'),
+        li('Everyone reading the site sees a new note a minute or two after it is saved; the list of the objects has a column "notes", and its filter searches them.'))),
+    card('s6', ['4. Instruments of the analysis'],
+      el('ol', { class: 'notes' },
+        li('The right part of the card "Notes": a box per instrument of the analysis of the velocities, ticked when it is used.'),
+        li('Untick an instrument to leave it out (say why in the field under the boxes), then "save the choice". Tick it again and save to take it back.'),
+        li('rali takes the choice within 5 minutes and makes this star\'s analyses again: its signals (minutes), its GP periodogram, kima with Gaia DR4 and its completeness (hours). Until then the card says "Waiting for rali".'),
+        li('The choice is the team\'s, not one person\'s: anyone who may write can change it; it says who made it last, and the repository keeps every change.')))));
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────
@@ -473,6 +524,8 @@ function showIndex() {
     tile('with published planets', rows.filter((r) => (r.planets || []).length).length, `${rows.reduce((n, r) => n + (r.planets || []).length, 0)} planets, asked ${INDEX.planets_asked || 'not yet'}`),
     INDEX.completeness ? el('a', { class: 'stat link', href: '#/completeness' }, el('div', { class: 'label', text: 'completeness' }),
       el('div', { class: 'value', text: `${INDEX.completeness} stars` }), el('div', { class: 'sub', text: 'injection and recovery →' })) : null,
+    el('a', { class: 'stat link', href: '#/github' }, el('div', { class: 'label', text: 'notes' }),
+      el('div', { class: 'value', text: GH ? GH.login : 'GitHub' }), el('div', { class: 'sub', text: 'how to sign in and write: user manual →' })),
     INDEX.constraints ? el('a', { class: 'stat link', href: '#/constraints' }, el('div', { class: 'label', text: 'constraints' }),
       el('div', { class: 'value', text: `${INDEX.constraints.stars} stars` }), el('div', { class: 'sub', text: 'the sample as a whole: rates, limits →' })) : null,
     tile('joint with Gaia DR4', rows.filter((r) => r.joint && r.joint.m95).length, 'limits and kima'),
