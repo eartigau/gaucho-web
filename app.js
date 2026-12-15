@@ -204,7 +204,9 @@ async function showNotes(name, slot, S, T) {
   const right = el('div');
   const hint = el('span', { class: 'hint', text: GH ? `writing as ${GH.name} (${GH.login}); on the site for everyone a minute or two after saving` : 'sign in with GitHub (top right) to write; what is shown is what was published' });
   slot.replaceChildren(card('s12', ['Notes', hint], el('div', { class: 'notes-grid' }, el('div', {}, list, said), right)));
-  let held;
+  // what was published first; what the repository holds once read
+  const published = (NOTES.objects || {})[name] || {};
+  let held = { notes: published.notes || [], instruments: published.instruments || null, files: {} };
   async function load() {
     try { held = await notesOf(name); } catch (err) { said.textContent = `could not read the notes: ${err.message}`; held = { notes: [], instruments: null, files: {} }; }
     draw();
