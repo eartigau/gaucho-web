@@ -9,6 +9,14 @@ const COLOURS = ['#62c2ff', '#6ce2ad', '#ffb454', '#ff7a90', '#b48cff', '#f5e663
 const KEY_STORE = 'gaucho_key_v1';
 let KEY = null;
 let INDEX = null;
+// the notes of the targets, as published (notes.bin, pipeline/notes.py):
+//   {objects: {OBJ: {notes, instruments}}, names: {login: name}}
+let NOTES = { objects: {}, names: {} };
+// who writes notes: a GitHub token of someone of the private repository,
+//   kept in this browser only
+const GH_STORE = 'gaucho_github_v1';
+const GH_REPO = 'eartigau/gaucho';
+let GH = null;
 const CACHE = {};
 
 // ── the key ───────────────────────────────────────────────────────────────
@@ -72,6 +80,9 @@ async function decryptJSON(path, key = KEY) {
 async function open(key) {
   INDEX = await decryptJSON('data/index.bin', key);
   KEY = key;
+  NOTES = await decryptJSON('data/notes.bin', key).catch(() => ({ objects: {}, names: {} }));
+  try { GH = JSON.parse(localStorage.getItem(GH_STORE)); } catch (err) { GH = null; }
+  drawGitHub();
   $('gate').hidden = true;
   $('logout').hidden = false;
   $('updated').textContent = 'updated ' + (INDEX.updated || '').replace('T', ' ').slice(0, 16);
@@ -109,6 +120,149 @@ function route() {
   else if (hash === '#/detections') showDetections();
   else if (hash === '#/constraints') showConstraints();
   else showIndex();
+}
+
+// ── notes: GitHub, the private repository ─────────────────────────────────
+function drawGitHub() {
+  const button = $('github');
+  button.hidden = false;
+  button.textContent = GH ? `GitHub: ${GH.login}` : 'GitHub: sign in';
+  button.title = GH ? `writing as ${GH.name} (${GH.login}); click to sign out of GitHub in this browser` : 'sign in with a GitHub token to write notes and choose instruments';
+  button.onclick = GH ? () => { if (confirm(`Sign out of GitHub (${GH.login}) in this browser?`)) { localStorage.removeItem(GH_STORE); GH = null; drawGitHub(); route(); } } : githubSignIn;
+}
+async function ghApi(path, options = {}) {
+  const answer = await fetch('https://api.github.com' + path, Object.assign({}, options, {
+    headers: Object.assign({ Authorization: `Bearer ${GH.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, options.headers || {}) }));
+  if (answer.status === 404 && options.missingOk) return null;
+  if (!answer.ok) { const err = new Error(`GitHub ${answer.status}: ${(await answer.text()).slice(0, 200)}`); err.status = answer.status; throw err; }
+  return answer.status === 204 ? null : answer.json();
+}
+async function githubSignIn() {
+  const token = prompt(`A GitHub token of yours that may write in ${GH_REPO} (a classic token with the "repo" scope). It stays in this browser only.`);
+  if (!token) return;
+  GH = { token: token.trim() };
+  try {
+    const me = await ghApi('/user');
+    const repo = await ghApi(`/repos/${GH_REPO}`);
+    if (!repo.permissions || !repo.permissions.push) throw new Error(`this token may not write in ${GH_REPO}`);
+    GH = { token: GH.token, login: me.login, name: me.name || me.login };
+    localStorage.setItem(GH_STORE, JSON.stringify(GH));
+  } catch (err) { GH = null; alert(`GitHub: ${err.message}`); }
+  drawGitHub();
+  route();
+}
+const toB64 = (text) => { let out = ''; new TextEncoder().encode(text).forEach((b) => { out += String.fromCharCode(b); }); return btoa(out); };
+const fromB64 = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+const nameOf = (login) => (NOTES.names || {})[login] || (GH && GH.login === login ? GH.name : login);
+// a target's notes and choice of instruments: as published, or read now in
+//   the repository when signed in (with each file's sha, to write it)
+async function notesOf(name) {
+  const published = (NOTES.objects || {})[name] || {};
+  const out = { notes: published.notes || [], instruments: published.instruments || null, files: {}, live: false };
+  if (!GH) return out;
+  const list = await ghApi(`/repos/${GH_REPO}/contents/notes/${encodeURIComponent(name)}?ref=main`, { missingOk: true }) || [];
+  Object.assign(out, { notes: [], instruments: null, live: true });
+  for (const f of list.filter((q) => q.name.endsWith('.json'))) {
+    const file = await ghApi(`/repos/${GH_REPO}/contents/${f.path}?ref=main`);
+    const said = JSON.parse(fromB64(file.content));
+    out.files[f.name] = { sha: file.sha, said };
+    if (f.name === 'instruments.json') { if ((said.off || []).length) out.instruments = { off: said.off, why: said.why || '', set: said.set, by: said.by }; }
+    else (said.notes || []).forEach((q) => out.notes.push(Object.assign({}, q, { login: f.name.slice(0, -5) })));
+  }
+  out.notes.sort((a, b) => String(a.made).localeCompare(String(b.made)));
+  return out;
+}
+async function writeFile(path, said, sha, message) {
+  const body = said === null ? { message, sha, branch: 'main' } : { message, content: toB64(JSON.stringify(said, null, 1) + '\n'), branch: 'main' };
+  if (said !== null && sha) body.sha = sha;
+  return ghApi(`/repos/${GH_REPO}/contents/${path}`, { method: said === null ? 'DELETE' : 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+// one's own notes on a target changed (change: the list -> the new list),
+//   from what the repository holds now; a file left empty is deleted
+async function changeMine(name, change) {
+  const path = `notes/${encodeURIComponent(name)}/${GH.login}.json`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const file = await ghApi(`/repos/${GH_REPO}/contents/${path}?ref=main`, { missingOk: true });
+    const said = file ? JSON.parse(fromB64(file.content)) : { login: GH.login, notes: [] };
+    said.login = GH.login;
+    said.notes = change(said.notes || []);
+    try {
+      if (!said.notes.length) { if (file) await writeFile(path, null, file.sha, `notes: ${name}`); return; }
+      await writeFile(path, said, file && file.sha, `notes: ${name}`);
+      return;
+    } catch (err) { if (attempt || ![409, 422].includes(err.status)) throw err; }
+  }
+}
+const stampNow = () => new Date().toISOString().slice(0, 19) + 'Z';
+const dayOf = (iso) => (iso ? String(iso).slice(0, 16).replace('T', ' ') : '');
+
+// the notes of a target, and the instruments its analysis of the velocities
+//   uses (S, T: its signals; none for a target without velocities)
+async function showNotes(name, slot, S, T) {
+  const list = el('div', { class: 'notes-list' });
+  const said = el('p', { class: 'hint' });
+  const right = el('div');
+  const hint = el('span', { class: 'hint', text: GH ? `writing as ${GH.name} (${GH.login}); on the site for everyone a minute or two after saving` : 'sign in with GitHub (top right) to write; what is shown is what was published' });
+  slot.replaceChildren(card('s12', ['Notes', hint], el('div', { class: 'notes-grid' }, el('div', {}, list, said), right)));
+  let held;
+  async function load() {
+    try { held = await notesOf(name); } catch (err) { said.textContent = `could not read the notes: ${err.message}`; held = { notes: [], instruments: null, files: {} }; }
+    draw();
+  }
+  async function act(what, work) {
+    said.textContent = `${what}...`;
+    try { await work(); said.textContent = `${what}: done; the site shows it to everyone in a minute or two`; } catch (err) { said.textContent = `${what}: ${err.message}`; }
+    await load();
+  }
+  function draw() {
+    const items = held.notes.map((q) => {
+      const mine = GH && q.login === GH.login;
+      const text = el('div', { class: 'note-text', text: q.text });
+      const tools = mine ? el('span', { class: 'row' },
+        el('button', { type: 'button', class: 'button', text: 'edit', onclick: () => {
+          const box = el('textarea', { class: 'note-input', rows: '3' }); box.value = q.text;
+          text.replaceChildren(box, el('span', { class: 'row' },
+            el('button', { type: 'button', class: 'button on', text: 'save', onclick: () => act('saving', () => changeMine(name, (notes) => notes.map((n) => (n.id === q.id ? Object.assign({}, n, { text: box.value.trim(), edited: stampNow() }) : n)))) }),
+            el('button', { type: 'button', class: 'button', text: 'cancel', onclick: draw })));
+        } }),
+        el('button', { type: 'button', class: 'button', text: 'delete', onclick: () => { if (confirm('Delete this note of yours?')) act('deleting', () => changeMine(name, (notes) => notes.filter((n) => n.id !== q.id))); } })) : null;
+      return el('div', { class: 'note' }, el('div', { class: 'row' }, el('span', { class: 'who', text: nameOf(q.login) }), el('span', { class: 'hint', text: `${q.login}, ${dayOf(q.made)}${q.edited ? `, edited ${dayOf(q.edited)}` : ''}` }), tools), text);
+    });
+    list.replaceChildren(...(items.length ? items : [el('p', { class: 'hint', text: 'No note yet.' })]));
+    if (GH) {
+      const box = el('textarea', { class: 'note-input', rows: '2', placeholder: 'a note on this target, signed with your name' });
+      list.append(box, el('button', { type: 'button', class: 'button on', text: 'add the note', onclick: () => {
+        const text = box.value.trim();
+        if (text) act('adding', () => changeMine(name, (notes) => notes.concat([{ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text, made: stampNow(), edited: null }])));
+      } }));
+    }
+    drawInstruments();
+  }
+  function drawInstruments() {
+    if (!T) { right.replaceChildren(el('p', { class: 'hint', text: 'No analysis of the velocities yet: no instrument to choose.' })); return; }
+    const off = new Set((held.instruments || {}).off || []);
+    const names = [...new Set([...T.names, ...off])].sort();
+    const boxes = names.map((n) => { const box = el('input', { type: 'checkbox', disabled: !GH }); box.checked = !off.has(n); box.dataset.name = n; return box; });
+    const why = el('input', { type: 'text', placeholder: 'why (with the choice)', value: (held.instruments || {}).why || '', disabled: !GH, style: 'width: 100%' });
+    const used = new Set(S.left_out || []);
+    const pending = [...off].some((n) => !used.has(n)) || [...used].some((n) => !off.has(n));
+    const choice = held.instruments;
+    right.replaceChildren(
+      el('div', { class: 'label', text: 'Instruments of the analysis of the velocities' }),
+      el('div', { class: 'inst-list' }, names.map((n, k) => el('label', { title: T.names.includes(n) ? 'in the analysis as published' : 'left out of the analysis as published' }, boxes[k], el('span', { text: n })))),
+      why,
+      GH ? el('button', { type: 'button', class: 'button on', text: 'save the choice', onclick: () => {
+        const leave = boxes.filter((b) => !b.checked).map((b) => b.dataset.name);
+        const file = held.files['instruments.json'];
+        const path = `notes/${encodeURIComponent(name)}/instruments.json`;
+        if (!leave.length && !file) return;
+        act('saving the choice', () => (leave.length ? writeFile(path, { off: leave, why: why.value.trim(), set: stampNow(), by: GH.login }, file && file.sha, `instruments: ${name}`)
+          : writeFile(path, null, file.sha, `instruments: ${name}`)));
+      } }) : null,
+      el('p', { class: 'hint', text: `${choice ? `left out by ${nameOf(choice.by)} (${choice.by}), ${dayOf(choice.set)}${choice.why ? `: ${choice.why}` : ''}. ` : 'every instrument used. '}${pending ? 'Waiting for rali: the signals, the GP periodogram, kima with Gaia DR4 and the completeness of this star are made again with the choice (minutes for the signals, hours for kima and the completeness).' : 'The analysis as published follows this choice.'}` }));
+  }
+  draw();
+  if (GH) await load();
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────
@@ -261,6 +415,16 @@ function instrumentsOf(r) {
 }
 const REJECTED = { confirmed: ['our data and the catalogues agree', 'warn'], corrected: ['the reason holds; a number of the sheet did not', 'warn'],
   added: ['the sheet gave no reason: ours', 'warn'], partly: ['part of the reason could not be checked', ''], unverified: ['nothing of ours supports it', ''] };
+// the notes of a target in the list: how many, the last one in full
+const notesFor = (name) => ((NOTES.objects || {})[name] || {}).notes || [];
+function notesCell(name) {
+  const notes = notesFor(name);
+  if (!notes.length) return el('td', {});
+  const last = notes[notes.length - 1];
+  const off = (((NOTES.objects || {})[name] || {}).instruments || {}).off || [];
+  return el('td', { class: 'wrap', title: notes.map((q) => `${nameOf(q.login)}, ${dayOf(q.made)}: ${q.text}`).join('\n\n') + (off.length ? `\n\nleft out: ${off.join(', ')}` : '') },
+    el('span', { class: 'badge', text: `${notes.length} ${notes.length === 1 ? 'note' : 'notes'}` }), el('span', { class: 'hint', text: ` ${last.text.slice(0, 40)}${last.text.length > 40 ? '…' : ''}` }));
+}
 // and in a tile of its page: the reason, what checked it in full
 function rejectedTile(q) {
   if (!q) return null;
@@ -337,7 +501,7 @@ function showIndex() {
   const columns = [
     ['object', 'object'], ['spt', 'type'], ['teff', 'Teff'], ['mass', 'mass (M☉)'], ['dist', 'd (pc)'],
     ['spirou', 'SPIRou n / nights'], ['nirps', 'NIRPS n / nights'], ['datasets', 'datasets'],
-    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['tng', 'TNG nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected']];
+    ['planets', 'published planets'], ['signals', 'signals (d)'], ['rotation', 'rotation period(s) (d)'], ['cfht', 'CFHT nights'], ['lasilla', 'La Silla nights'], ['astro', 'Gaia DR4 alone'], ['ruwe', 'RUWE'], ['robust', 'best robust rms'], ['m95', 'limit at 100 d (M⊕)'], ['kima', 'kima'], ['state', 'state'], ['rejected', 'rejected'], ['notes', 'notes']];
   function value(r, key) {
     if (key === 'dist') return dist(r.plx);
     if (key === 'mass') return r.census ? (r.census.mass || 0) : 99;
@@ -349,10 +513,11 @@ function showIndex() {
     if (key === 'planets') return -(r.planets || []).length;
     if (key === 'signals') return -(r.signals || []).length;
     if (key === 'rotation') return r.rotation && r.rotation.length ? r.rotation[0].period : Infinity;
-    if (['cfht', 'lasilla', 'tng'].includes(key)) { const q = (r.visibility || {})[{ cfht: 'CFHT', lasilla: 'La Silla', tng: 'TNG' }[key]]; return q ? -q.nights : 1; }
+    if (['cfht', 'lasilla'].includes(key)) { const q = (r.visibility || {})[{ cfht: 'CFHT', lasilla: 'La Silla' }[key]]; return q ? -q.nights : 1; }
     if (key === 'astro') return r.astro ? (r.astro.orbit ? -1e6 : -(r.astro.sigma || 0)) : Infinity;
     if (key === 'ruwe') return r.astro && r.astro.ruwe ? r.astro.ruwe : Infinity;
     if (key === 'rejected') return r.rejected ? r.rejected.category : '~';
+    if (key === 'notes') return -notesFor(r.object).length;
     if (key === 'm95') return r.joint && r.joint.m95 ? r.joint.m95 : Infinity;
     if (key === 'kima') return (r.joint && r.joint.says) || '~';
     return r[key];
@@ -364,7 +529,7 @@ function showIndex() {
   function drawTable() {
     const words = FILTER.toLowerCase().split(/\s+/).filter(Boolean);
     let list = rows.filter(SHOW[SHOWN][1]).filter((r) => words.every((w) => [r.object, r.spt || '', r.stage || '', (r.joint || {}).says || '', (r.planets || []).length ? 'planet published' : '', ...(r.planets || []).map((p) => p.name), ...(r.signals || []).map((q) => READ[q.reading][0]), ...(r.census ? r.census.members : []),
-      ...r.datasets.map((d) => d.label), r.rejected ? `rejected ${r.rejected.category}` : ''].join(' ').toLowerCase().includes(w)));
+      ...r.datasets.map((d) => d.label), r.rejected ? `rejected ${r.rejected.category}` : '', ...notesFor(r.object).map((q) => `${q.text} ${nameOf(q.login)}`)].join(' ').toLowerCase().includes(w)));
     if (INST) list = list.filter((r) => instrumentsOf(r).has(INST));
     const most = parseFloat(RUWE_MAX);
     if (Number.isFinite(most)) list = list.filter((r) => r.astro && r.astro.ruwe && r.astro.ruwe <= most);
@@ -394,11 +559,11 @@ function showIndex() {
         el('td', { class: 'num', text: fmt(dist(r.plx), 1) }),
         el('td', { class: 'num', text: s.n_files ? `${s.n_files} / ${s.n_nights}` : '' }),
         el('td', { class: 'num', text: n.n_files ? `${n.n_files} / ${n.n_nights}` : '' }),
-        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla', 'TNG'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)),
+        el('td', { class: 'wrap' }, sets), el('td', { class: 'wrap' }, (r.planets || []).map(planetBadge)), el('td', { class: 'wrap' }, (r.signals || []).map(foundBadge)), el('td', { class: 'wrap' }, rotationBadges(r.rotation)), ...['CFHT', 'La Silla'].map((site) => visibilityCell(r.visibility, site)), el('td', {}, gaiaBadge(r.astro)),
         el('td', { class: 'num', title: 'renormalised unit weight error of Gaia DR4\'s five-parameter solution (above about 1.4: more than one star, or a companion pulling it)', text: r.astro && r.astro.ruwe ? fmt(r.astro.ruwe, 2) : '' }),
         el('td', { class: 'num', text: fmt(best(r), 2) }),
         el('td', { class: 'num', title: 'joint 95 % limit on a companion\'s mass, our velocities with Gaia DR4', text: r.joint && r.joint.m95 ? sig(r.joint.m95) : '' }),
-        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state), el('td', {}, rejectedPill(r.rejected)));
+        el('td', {}, r.joint && r.joint.says ? verdictPill(r.joint.says, r.joint.samples) : ''), el('td', {}, state), el('td', {}, rejectedPill(r.rejected)), notesCell(r.object));
     });
     wrap.replaceChildren(el('table', { class: 'data' }, el('thead', {}, head), el('tbody', {}, body)));
   }
@@ -592,6 +757,7 @@ async function showObject(name) {
   //   visibility of the year near the top (showVisibility)
   const photSlot = el('div', { style: 'display: contents' });
   const visSlot = el('div', { style: 'display: contents' });
+  const notesSlot = el('div', { style: 'display: contents' });
   const gpSlot = el('div', { style: 'display: contents' });
   const stepRow = el('span', { class: 'row' });
   const foldSaid = el('p', { class: 'hint' });
@@ -621,6 +787,7 @@ async function showObject(name) {
   view.replaceChildren(el('div', { class: 'grid' },
     card('s12', [el('a', { href: '#/', text: '← all objects' }), el('span', { text: star.object }),
       simbad ? el('a', { class: 'hint', href: `https://simbad.cds.unistra.fr/simbad/sim-id?Ident=${encodeURIComponent(simbad)}`, target: '_blank', text: 'SIMBAD' }) : null], tiles),
+    notesSlot,
     visSlot,
     planetsCard(row, (p) => { OPTS.period = p; periodInput.value = sig(p, 7); drawFold(); foldPlot.scrollIntoView({ behavior: 'smooth', block: 'center' }); }),
     ...(row.analyses || []).map(analysisCard),
@@ -1004,6 +1171,7 @@ async function showObject(name) {
   OPTS.indset = 0;
   drawAll();
   const grid = view.firstElementChild;
+  showNotes(name, notesSlot, S, T);
   await showVisibility(name, visSlot);
   await showGP(name, gpSlot, T);
   await showPhotometry(name, row, photSlot, T);
@@ -1352,7 +1520,7 @@ async function showGP(name, slot, T) {
 }
 
 // ── when a target can be observed in a year (visibility.py) ───────────────
-const SITE_COLOUR = { CFHT: '#ff7a90', 'La Silla': '#ffb454', TNG: '#4fd1c5' };
+const SITE_COLOUR = { CFHT: '#ff7a90', 'La Silla': '#ffb454' };
 function visibilityCell(v, site) {
   const q = (v || {})[site];
   if (!q) return el('td', {});
@@ -1494,7 +1662,9 @@ async function showAstroOnly(name, row) {
       el('div', { class: 'tiles' }, tile('object', name, c.name && c.name !== name ? c.name : null), tile('spectral type', row.spt), tile('mass', c.mass ? `${fmt(c.mass, 3)} M☉` : 'brown dwarf', `${(c.members || []).join(' + ')} (Kirkpatrick et al. 2024)`),
         tile('distance', dist(row.plx) ? `${fmt(dist(row.plx), 2)} pc` : null), tile('velocities', row.stage && row.stage !== 'nothing' ? 'to come' : 'none', row.stage && row.stage !== 'nothing' ? 'being measured' : 'no spectra of ours nor public velocities'), rejectedTile(row.rejected))));
   const visSlot = el('div', { style: 'display: contents' }), photSlot = el('div', { style: 'display: contents' });
-  grid.append(visSlot);
+  const notesSlot = el('div', { style: 'display: contents' });
+  grid.append(notesSlot, visSlot);
+  showNotes(name, notesSlot, null, null);
   put(grid, planetsCard(row, null));
   grid.append(photSlot);
   view.replaceChildren(grid);

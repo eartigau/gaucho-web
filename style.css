@@ -131,3 +131,13 @@ table.data.rates td .hint { margin: 0; }
 .plot.win { height: 140px; }
 .fold-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
 .plot.each { height: 210px; }
+
+/* notes of a target: the notes, the instruments beside them */
+.notes-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
+@media (max-width: 1100px) { .notes-grid { grid-template-columns: 1fr; } }
+.note { border-top: 1px solid var(--line); padding: 3px 0; font-size: 12px; }
+.note .who { font-weight: 500; }
+.note-text { white-space: pre-wrap; margin-top: 2px; }
+textarea.note-input { width: 100%; box-sizing: border-box; font: 12px "IBM Plex Mono", monospace; background: rgba(4, 8, 16, 0.8); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; margin: 3px 0; }
+.inst-list { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 3px 0; }
+.inst-list label { display: inline-flex; align-items: center; gap: 3px; font: 11px "IBM Plex Mono", monospace; }
