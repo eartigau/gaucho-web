@@ -931,6 +931,10 @@ async function showObject(name) {
   const eachGrid = el('div', { class: 'fold-grid' });
   const dtempPlot = el('div', { class: 'plot', id: 'dtemp_pg' });
   const dtempSaid = el('p', { class: 'hint' });
+  const crxTime = el('div', { class: 'plot', id: 'crx_time' });
+  const crxTimeSaid = el('p', { class: 'hint' });
+  const crxPg = el('div', { class: 'plot', id: 'crx_pg' });
+  const crxPgSaid = el('p', { class: 'hint' });
   const eachSaid = el('p', { class: 'hint' });
   pgSelect.append(el('option', { value: '__all', text: 'every dataset together' }));
   sets.forEach((d, i) => pgSelect.append(el('option', { value: String(i), text: d.label })));
@@ -959,6 +963,8 @@ async function showObject(name) {
     card('s6', ['Periodogram', pgSelect, stepRow, el('span', { class: 'hint', text: `${S ? 'what ln L gains with a sinusoid, the nights a mixture of good ones and outliers (koloa\'s, an offset and a jitter for each instrument); dashed: 1 % and 0.1 % false alarm, from shuffled nights; every dataset together, one below the other: the data, then less each signal found in turn (green triangle: the one taken off next); click a peak to fold at it' : 'GLS of the nightly velocities (that of the mixture model is being made); dashed: 1 % and 0.1 % false alarm'}${(row.planets || []).length ? '; vertical: the published periods, dotted: their one-day aliases' : ''}` })], pgPlot, winPlot, winSaid),
     card('s6', ['Folded', periodInput, el('span', { class: 'hint', text: 'at the period typed, else the highest peak' })], foldPlot, foldSaid),
     card('s12', ['Periodogram of DTEMP', el('span', { class: 'hint', text: 'LBL\'s temperature indicator (Artigau et al. 2024), night by night, each instrument that has it in its own plot: GLS from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; pink: the rotation periods' })], dtempPlot, dtempSaid),
+    card('s6', ['CRX against time', el('span', { class: 'hint', text: 'LBL\'s chromatic index: the slope of each night\'s velocity against ln(wavelength), in m/s per unit of ln λ; activity moves the velocity differently with wavelength, a companion does not; each instrument in its own plot; squares: season means; triangles: beyond the plot' })], crxTime, crxTimeSaid),
+    card('s6', ['Periodogram of CRX', el('span', { class: 'hint', text: 'GLS of the nightly CRX, from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; pink: the rotation periods' })], crxPg, crxPgSaid),
     card('s12', ['Folded, one instrument at a time', el('span', { class: 'hint', text: 'the fold above, at its period, each instrument in its own plot so that none hides another' })], eachGrid, eachSaid),
     gpSlot,
     photSlot,
@@ -1331,28 +1337,82 @@ async function showObject(name) {
     }
   }
 
-  // the GLS of DTEMP of every dataset that has it, one below the other
-  function drawDtemp() {
+  // the nightly series of one column (DTEMP, CRX) of every dataset that
+  //   has it: the dataset, its index, the column, its times, values, errors
+  function columnOf(find) {
     const got = [];
     sets.forEach((d, i) => {
       const s = seriesOf(d, 'night', OPTS.flavour);
-      const col = s && Object.keys(s.columns || {}).find((c) => /^DTEMP\d+$/.test(c));
+      const col = s && find(Object.keys(s.columns || {}));
       if (!col) return;
-      const a = arrays(s, col, 's' + col);
-      const span = a.t.length ? Math.max(...a.t) - Math.min(...a.t) : 0;
+      const a = arrays(s, col, errorColumn(s.columns, col) || '__none');
+      if (a.t.length) got.push({ d, i, col, a });
+    });
+    return got;
+  }
+  function emptyPlot(plot, said, text) {
+    plot.style.height = '60px';
+    Plotly.react(plot, [], layout({ margin: { l: 8, r: 8, t: 4, b: 4 }, xaxis: { visible: false }, yaxis: { visible: false },
+      annotations: [{ text, showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG);
+    said.textContent = '';
+  }
+  const isDtemp = (cols) => cols.find((c) => /^DTEMP\d+$/.test(c));
+  const isCrx = (cols) => cols.find((c) => c === 'CRX');
+
+  // a column of every dataset against time, one below the other: the
+  //   nights, the means of each season (nights less than 60 d apart), the
+  //   range that of the velocities (twice the 3rd to 97th percentiles)
+  function drawStackedSeries(plot, said, find, unit, empty) {
+    const got = columnOf(find).filter((q) => q.a.t.length >= 3);
+    if (!got.length) { emptyPlot(plot, said, empty); return; }
+    const n = got.length, gap = 0.12, h = (1 - gap * (n - 1)) / n;
+    plot.style.height = `${Math.max(230, 60 + 165 * n)}px`;
+    const traces = [], notes = [], axes = {};
+    let far = 0;
+    got.forEach(({ d, i, col, a }, k) => {
+      const ya = k ? `y${k + 1}` : 'y', top = 1 - k * (h + gap), colour = colourOf(i);
+      const m = medianOf(a.v), v = a.v.map((x) => x - m);
+      const range = cutRange(v);
+      axes[k ? `yaxis${k + 1}` : 'yaxis'] = Object.assign({ domain: [top - h, top], title: { text: unit, font: { size: 9 } }, tickfont: { size: 9 }, gridcolor: 'rgba(200,220,255,0.08)', zeroline: true, zerolinecolor: 'rgba(200,220,255,0.25)' },
+        range ? { range, autorange: false } : {});
+      traces.push({ x: a.t, y: v, error_y: { type: 'data', array: a.e, thickness: 0.6, width: 0, color: colour }, mode: 'markers', type: 'scatter', xaxis: 'x', yaxis: ya, showlegend: false,
+        marker: { size: 3, color: colour, opacity: 0.55 }, hovertemplate: `${d.label} ${col}<br>%{x:.3f}<br>%{y:.2f} ${unit} (less the median)<extra></extra>` });
+      const out = beyond(a.t, v, range, colour, `${d.label} ${col}`, unit);
+      if (out) { out.xaxis = 'x'; out.yaxis = ya; traces.push(out); far += out.x.length; }
+      // the seasons: weighted means, the error the larger of the formal one
+      //   and the scatter of the nights
+      const order = a.t.map((_, j) => j).sort((p, q) => a.t[p] - a.t[q]);
+      const groups = [];
+      order.forEach((j) => { const g = groups[groups.length - 1]; if (g && a.t[j] - a.t[g[g.length - 1]] < 60) g.push(j); else groups.push([j]); });
+      const sx = [], sy = [], se = [];
+      groups.filter((g) => g.length >= 3).forEach((g) => {
+        const w = g.map((j) => (a.e[j] > 0 ? 1 / (a.e[j] * a.e[j]) : 1));
+        const sw = w.reduce((p, q) => p + q, 0);
+        const mean = g.reduce((p, j, q) => p + w[q] * v[j], 0) / sw;
+        const rms = Math.sqrt(g.reduce((p, j) => p + (v[j] - mean) ** 2, 0) / g.length);
+        sx.push(g.reduce((p, j) => p + a.t[j], 0) / g.length); sy.push(mean); se.push(Math.max(1 / Math.sqrt(sw), rms / Math.sqrt(g.length)));
+      });
+      traces.push({ x: sx, y: sy, error_y: { type: 'data', array: se, thickness: 1.5, width: 0, color: INK }, mode: 'lines+markers', type: 'scatter', xaxis: 'x', yaxis: ya, showlegend: false,
+        line: { width: 1, color: INK }, marker: { size: 7, symbol: 'square', color: colour, line: { width: 1, color: INK } }, hovertemplate: `${d.label} season mean<br>%{x:.0f}<br>%{y:.2f} ${unit}<extra></extra>` });
+      notes.push({ text: `${d.label} ${col}, ${a.t.length} nights, ${sx.length} seasons, median ${sig(m, 3)} ${unit}`, showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 0, y: 1.01, xanchor: 'left', yanchor: 'bottom', font: { size: 10 } });
+    });
+    Plotly.react(plot, traces, layout(Object.assign({ annotations: notes, hovermode: 'closest', margin: { l: 44, r: 8, t: 22, b: 32 },
+      xaxis: { anchor: n > 1 ? `y${n}` : 'y', title: { text: 'BJD - 2400000', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, axes)), PLOT_CONFIG);
+    said.textContent = `${OPTS.flavour === 'pca2d' ? 'after PCA2D' : 'as delivered'} (as chosen above), each dataset less its median${far ? `; ${far} night${far > 1 ? 's' : ''} beyond the plot` : ''}`;
+  }
+
+  // the GLS of a column of every dataset that has it, one below the other
+  function drawStackedPg(plot, said, find, what, empty) {
+    const got = [];
+    columnOf(find).forEach(({ d, i, col, a }) => {
+      const span = Math.max(...a.t) - Math.min(...a.t);
       const g = span > 3 ? glsOf(a.t, a.v, a.e, 1.1, Math.max(10, 3 * span)) : null;
       if (g) got.push({ d, i, col, g });
     });
-    if (!got.length) {
-      dtempPlot.style.height = '60px';
-      Plotly.react(dtempPlot, [], layout({ margin: { l: 8, r: 8, t: 4, b: 4 }, xaxis: { visible: false }, yaxis: { visible: false },
-        annotations: [{ text: 'no DTEMP for this star yet: rali measures it run by run (Dec 15-16)', showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5 }] }), PLOT_CONFIG);
-      dtempSaid.textContent = '';
-      return;
-    }
-    const n = got.length, gap = 0.06, h = (1 - gap * (n - 1)) / n;
+    if (!got.length) { emptyPlot(plot, said, empty); return; }
+    const n = got.length, gap = 0.12, h = (1 - gap * (n - 1)) / n;
     const hi = Math.max(...got.map((q) => q.g.x[q.g.x.length - 1]));
-    dtempPlot.style.height = `${Math.max(220, 50 + 150 * n)}px`;
+    plot.style.height = `${Math.max(230, 60 + 165 * n)}px`;
     const traces = [], shapes = [], notes = [], axes = {};
     const marks = [];
     (T ? T.signals : []).forEach((q, k) => { if (!q.trend) marks.push([q.period, '#6ce2ad', 'dot', `s${k + 1}`]); });
@@ -1368,16 +1428,31 @@ async function showObject(name) {
         shapes.push({ type: 'line', xref: 'x', yref: `${ya} domain`, x0: x, x1: x, y0: 0, y1: 1, line: { width: 1, dash, color: colour } });
         if (!k) notes.push({ text: label, showarrow: false, x: Math.log10(x), xref: 'x', y: 1, yref: `${ya} domain`, xanchor: 'left', yanchor: 'top', font: { size: 9 } });
       });
-      const best = topPeaks(g.x, g.y, 1)[0];
-      notes.push({ text: `${d.label} ${col}, ${g.n} nights${best === undefined ? '' : `: highest ${sig(g.x[best], 5)} d, power ${fmt(g.y[best], 2)}${g.y[best] > g.levels[0] ? ' (above 1 % false alarm)' : ''}`}`,
-        showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 1, y: 1, xanchor: 'right', yanchor: 'top', font: { size: 10 } });
+      // the highest peak, and the longest periods when the power rises to
+      //   them above it (a trend or a cycle longer than the data)
+      const best = topPeaks(g.x, g.y, 1)[0], last = g.y.length - 1;
+      const above = (y) => (y > g.levels[0] ? ', above 1 % false alarm' : '');
+      const said1 = best === undefined ? '' : `peak ${sig(g.x[best], 4)} d (${fmt(g.y[best], 2)}${above(g.y[best])})`;
+      const end = (best === undefined || g.y[last] > g.y[best]) ? `rises to ${sig(g.x[last], 3)} d (${fmt(g.y[last], 2)}${above(g.y[last])})` : '';
+      notes.push({ text: `${d.label} ${col}, ${g.n} nights · ${[said1, end].filter(Boolean).join(' · ')}`,
+        showarrow: false, xref: 'paper', yref: `${ya} domain`, x: 0, y: 1.01, xanchor: 'left', yanchor: 'bottom', font: { size: 10 } });
     });
-    Plotly.react(dtempPlot, traces, layout(Object.assign({ shapes, annotations: notes, hovermode: 'closest', margin: { l: 44, r: 8, t: 6, b: 32 },
+    Plotly.react(plot, traces, layout(Object.assign({ shapes, annotations: notes, hovermode: 'closest', margin: { l: 44, r: 8, t: 22, b: 32 },
       xaxis: { type: 'log', range: [Math.log10(1.1), Math.log10(hi)], anchor: n > 1 ? `y${n}` : 'y', title: { text: 'period (d)', font: { size: 10 } }, gridcolor: 'rgba(200,220,255,0.08)' } }, axes)), PLOT_CONFIG);
-    dtempSaid.textContent = `${OPTS.flavour === 'pca2d' ? 'after PCA2D' : 'as delivered'} (as chosen above); weighted by the errors of DTEMP`;
+    said.textContent = `${OPTS.flavour === 'pca2d' ? 'after PCA2D' : 'as delivered'} (as chosen above); weighted by the errors of ${what}`;
+  }
+  function drawDtemp() {
+    drawStackedPg(dtempPlot, dtempSaid, isDtemp, 'DTEMP', 'no DTEMP for this star yet: rali measures it run by run (Dec 15-16)');
+  }
+  // CRX (asked 2026-12-16, after GJ 905's 5172 d signal: its CRX follows
+  //   the velocity season by season)
+  function drawCrx() {
+    const empty = 'no CRX: only LBL\'s tables have it (not the archives\' velocities)';
+    drawStackedSeries(crxTime, crxTimeSaid, isCrx, 'm/s per ln λ', empty);
+    drawStackedPg(crxPg, crxPgSaid, isCrx, 'CRX', empty);
   }
 
-  function drawAll() { drawHistograms(); drawRV(); drawPeriodogram(); drawFold(); drawDtemp(); fillIndicators(); drawIndicator(); }
+  function drawAll() { drawHistograms(); drawRV(); drawPeriodogram(); drawFold(); drawDtemp(); drawCrx(); fillIndicators(); drawIndicator(); }
   if (!window.Plotly) await new Promise((ok) => window.addEventListener('load', ok, { once: true }));
   OPTS.indset = 0;
   drawAll();
