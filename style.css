@@ -131,6 +131,9 @@ table.data.rates td .hint { margin: 0; }
 .plot.win { height: 140px; }
 .fold-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
 .plot.each { height: 210px; }
+.plot.each.sg { height: 160px; }
+.fold-grid.signals { overflow-x: auto; gap: 2px 4px; }
+.fold-row-title { grid-column: 1 / -1; font-size: 11px; color: var(--text); margin: 4px 0 0; }
 
 /* notes of a target: the notes, the instruments beside them */
 .notes-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }

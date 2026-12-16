@@ -965,7 +965,7 @@ async function showObject(name) {
     card('s12', ['Periodogram of DTEMP', el('span', { class: 'hint', text: 'LBL\'s temperature indicator (Artigau et al. 2024), night by night, each instrument that has it in its own plot: GLS from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; pink: the rotation periods' })], dtempPlot, dtempSaid),
     card('s6', ['CRX against time', el('span', { class: 'hint', text: 'LBL\'s chromatic index: the slope of each night\'s velocity against ln(wavelength), in m/s per unit of ln λ; activity moves the velocity differently with wavelength, a companion does not; each instrument in its own plot; squares: season means; triangles: beyond the plot' })], crxTime, crxTimeSaid),
     card('s6', ['Periodogram of CRX', el('span', { class: 'hint', text: 'GLS of the nightly CRX, from 1.1 d to three times its span; dashed: 1 % and 0.1 % false alarm (analytic); dotted green: the signals of the velocities; white: the published planets; pink: the rotation periods' })], crxPg, crxPgSaid),
-    card('s12', ['Folded, one instrument at a time', el('span', { class: 'hint', text: 'the fold above, at its period, each instrument in its own plot so that none hides another' })], eachGrid, eachSaid),
+    card('s12', ['Folded, each signal and each instrument', el('span', { class: 'hint', text: 'each instrument in its own plot so that none hides another; with the search, a row for each of its signals, the other signals taken off' })], eachGrid, eachSaid),
     gpSlot,
     photSlot,
     both.length ? card('s12', ['Velocities as delivered and after PCA2D', el('span', { class: 'hint', text: 'the distribution of the velocities of each instrument about their median, both in the same bins; per night or per exposure as chosen above' })],
@@ -1141,7 +1141,7 @@ async function showObject(name) {
     const first = T && pgSelect.value === '__all' && !OPTS.step ? T.signals.find((q) => !q.trend) || (T.signals.length ? { period: T.steps[T.steps.length - 1].best } : null) : null;
     const period = OPTS.period || (first && first.period) || (pg && pg.best);
     foldSaid.textContent = '';
-    if (!period) { Plotly.react(foldPlot, [], layout(), PLOT_CONFIG); drawEach([], '', '', null, ''); return; }
+    if (!period) { Plotly.react(foldPlot, [], layout(), PLOT_CONFIG); if (T) drawSignalGrid(null); else drawEach([], '', '', null, ''); return; }
     if (T && pgSelect.value === '__all') { foldTogether(period); return; }
     const traces = [], more = [], all = [];
     const shown = [];
@@ -1173,12 +1173,14 @@ async function showObject(name) {
       groups.push({ name: d.label, colour: colourOf(i), x: q.t.map((x) => ((x / period) % 1 + 1) % 1), y: q.y, e: q.e, hollow: q.bad,
         w: q.e.map((v, k) => (q.bad[k] || !(v > 0) ? 0 : 1 / (v * v))), text: q.t.map(rjdToDate) });
     });
-    drawEach(groups, `phase at P = ${fmt(period, 5)} d`, 'velocity - median (m/s)', null, OPTS.per === 'night' ? 'nights' : 'exposures');
+    if (T) drawSignalGrid(period);
+    else drawEach(groups, `phase at P = ${fmt(period, 5)} d`, 'velocity - median (m/s)', null, OPTS.per === 'night' ? 'nights' : 'exposures');
   }
 
   // the fold of each instrument alone, all on one scale of velocity, with
   //   its means by tenth of phase (and the signal, when the period is one)
   function drawEach(groups, xtitle, ytitle, curve, unit) {
+    if (eachGrid.dataset.mode !== 'each') { clearGrid(); eachGrid.dataset.mode = 'each'; }
     const all = groups.flatMap((g) => g.y);
     let range = OPTS.whole ? null : cutRange(all);
     if (!range && all.length) { const lo = Math.min(...all), hi = Math.max(...all), pad = 0.05 * (hi - lo || 1); range = [lo - pad, hi + pad]; }
@@ -1208,14 +1210,14 @@ async function showObject(name) {
   //   of phase
   function foldTogether(period) {
     const N = T.nights;
-    const k = T.signals.findIndex((q) => Math.abs(q.period / period - 1) < 2e-3);
+    const k = signalAt(period);
     const P = k < 0 ? period : T.signals[k].period;
     const wave = (q, t) => { if (!q.trend) return q.k * Math.cos(2 * Math.PI * ((t - T.tref) / q.period - q.phase)); const x = (t - T.tref) / T.span; return q.poly[0] * x + q.poly[1] * x * x; };
     const off = T.signals.filter((_, j) => j !== k);
     const y = N.rjd.map((t, i) => N.rv[i] - off.reduce((sum, q) => sum + wave(q, t), 0));
     const phase = N.rjd.map((t) => { const x = (t - T.tref) / P - (k < 0 ? 0 : T.signals[k].phase); return ((x % 1) + 1) % 1; });
     const range = OPTS.whole ? null : cutRange(y);
-    const traces = [], more = [], groups = [];
+    const traces = [], more = [];
     T.names.forEach((inst, j) => {
       const i = sets.findIndex((d) => (inst.endsWith('_DACE') ? d.label === baseLabel(inst) || d.label === inst.replace('_DACE', '') : d.kind === 'LBL' && d.label === baseLabel(inst)));
       const m = i >= 0 ? i : sets.findIndex((d) => d.label === inst);
@@ -1226,8 +1228,6 @@ async function showObject(name) {
       traces.push({ x: at.map((n) => phase[n]), y: at.map((n) => y[n]), error_y: { type: 'data', array: at.map((n) => N.err[n]), thickness: 1, width: 0, color: colour }, mode: 'markers', type: 'scatter', name: inst,
         marker: { size: 5, color: colour, symbol: at.map((n) => (N.outlier[n] > 0.5 ? `${shape}-open` : shape)) }, text: at.map((n) => rjdToDate(N.rjd[n])), hovertemplate: `${inst}, %{text}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` });
       const far = beyond(at.map((n) => phase[n]), at.map((n) => y[n]), range, colour, inst); if (far) more.push(far);
-      if (at.length) groups.push({ name: inst, colour, x: at.map((n) => phase[n]), y: at.map((n) => y[n]), e: at.map((n) => N.err[n]), hollow: at.map((n) => N.outlier[n] > 0.5),
-        w: at.map((n) => (1 - N.outlier[n]) / (N.err[n] ** 2 + T.jitter[j] ** 2)), text: at.map((n) => rjdToDate(N.rjd[n])) });
     });
     const bins = Array.from({ length: 10 }, () => [0, 0, 0]);
     y.forEach((v, n) => { const j = T.jitter[N.inst[n]], w = (1 - N.outlier[n]) / (N.err[n] ** 2 + j * j); const b = bins[Math.min(9, Math.floor(10 * phase[n]))]; b[0] += w; b[1] += w * v; b[2]++; });
@@ -1237,8 +1237,101 @@ async function showObject(name) {
     foldSaid.textContent = `the ${T.n} nights of the search, the same spectra never twice${off.length ? `; the ${off.length === 1 ? 'other signal' : `${off.length} other signals`} taken off` : ''}; hollow: an outlier`;
     Plotly.react(foldPlot, [...traces, ...more], layout({ xaxis: { range: [0, 1], title: { text: `phase at P = ${sig(P, 7)} d`, font: { size: 10 } } },
       yaxis: Object.assign({ title: { text: 'velocity (m/s)', font: { size: 10 } } }, range ? { range, autorange: false } : { autorange: true }) }), PLOT_CONFIG);
-    const curve = k >= 0 ? (() => { const x = Array.from({ length: 101 }, (_, i) => i / 100); return { x, y: x.map((f) => T.signals[k].k * Math.cos(2 * Math.PI * f)) }; })() : null;
-    drawEach(groups, `phase at P = ${sig(P, 7)} d`, 'velocity (m/s)', curve, 'nights');
+    drawSignalGrid(period);
+  }
+
+  // the search's signal at a period, if any: within 0.2 % or three of its
+  //   errors (a published period clicked is seldom the one found exactly)
+  function signalAt(period) {
+    let best = -1, gap = Infinity;
+    T.signals.forEach((q, j) => {
+      if (q.trend || !q.period) return;
+      const d = Math.abs(q.period - period);
+      if (d <= Math.max(2e-3 * q.period, 3 * (q.error || 0)) && d < gap) { best = j; gap = d; }
+    });
+    return best;
+  }
+  function waveOf(q, t) {
+    if (!q.trend) return q.k * Math.cos(2 * Math.PI * ((t - T.tref) / q.period - q.phase));
+    const x = (t - T.tref) / T.span;
+    return q.poly[0] * x + q.poly[1] * x * x;
+  }
+  // the dataset of the page an instrument of the search is (-1: none)
+  function setOf(inst) {
+    const i = sets.findIndex((d) => (inst.endsWith('_DACE') ? d.label === baseLabel(inst) || d.label === inst.replace('_DACE', '') : d.kind === 'LBL' && d.label === baseLabel(inst)));
+    return i >= 0 ? i : sets.findIndex((d) => d.label === inst);
+  }
+  function clearGrid() {
+    for (const node of [...eachGrid.children]) if (node.classList.contains('js-plotly-plot')) Plotly.purge(node);
+    eachGrid.replaceChildren();
+    eachGrid.style.gridTemplateColumns = '';
+    eachGrid.classList.remove('signals');
+    eachGrid.dataset.mode = '';
+    eachGrid.dataset.key = '';
+  }
+
+  // every signal of the search (rows) and every instrument (columns): the
+  //   nights of the instrument folded at the signal's period, every other
+  //   signal taken off; first a row for the period folded above when it is
+  //   none of them (asked 2026-12-16)
+  function drawSignalGrid(typed) {
+    const N = T.nights;
+    const typedAt = typed ? signalAt(typed) : -1;
+    const rows = [];
+    if (typed && typedAt < 0) rows.push({ k: -1, P: typed, phase: 0, title: `at ${sig(typed, 6)} d, the period folded above (none of the signals): every signal taken off` });
+    T.signals.forEach((q, k) => {
+      if (q.trend || !q.period) return;
+      rows.push({ k, P: q.period, phase: q.phase, title: `s${k + 1}: ${sig(q.period, 6)} d, K ${fmt(q.k, 2)} m/s${q.reading ? `, ${q.reading}` : ''}${q.planet ? `, ${q.planet}` : ''}${k === typedAt ? ' (the fold above)' : ''}` });
+    });
+    const cols = T.names.map((inst, j) => {
+      const m = setOf(inst);
+      return { inst, j, m, colour: m >= 0 ? colourOf(m) : INK, at: N.inst.map((q, n) => (q === j ? n : -1)).filter((n) => n >= 0) };
+    }).filter((c) => c.at.length && !(c.m >= 0 && OPTS.hidden.has(sets[c.m].label)));
+    if (!rows.length || !cols.length) { clearGrid(); eachGrid.dataset.mode = 'signals'; eachSaid.textContent = 'nothing to fold'; return; }
+    // the plots are made again only when the rows or the columns change
+    //   (destroying a plot whose redraw is pending makes Plotly throw)
+    const key = rows.map((r) => `${r.k}:${r.P}`).join('|') + '#' + cols.map((c) => c.inst).join('|');
+    if (eachGrid.dataset.mode !== 'signals' || eachGrid.dataset.key !== key) {
+      clearGrid();
+      eachGrid.dataset.mode = 'signals';
+      eachGrid.dataset.key = key;
+      eachGrid.classList.add('signals');
+      eachGrid.style.gridTemplateColumns = `repeat(${cols.length}, minmax(190px, 1fr))`;
+      rows.forEach(() => { eachGrid.append(el('div', { class: 'fold-row-title' })); cols.forEach(() => eachGrid.append(el('div', { class: 'plot each sg' }))); });
+    }
+    const titles = eachGrid.querySelectorAll('.fold-row-title'), nodes = eachGrid.querySelectorAll('.plot.each.sg');
+    const curveX = Array.from({ length: 101 }, (_, i) => i / 100);
+    rows.forEach((r, ri) => {
+      const y = N.rjd.map((t, n) => N.rv[n] - T.signals.reduce((sum, q, j) => (j === r.k ? sum : sum + waveOf(q, t)), 0));
+      const phase = N.rjd.map((t) => { const x = (t - T.tref) / r.P - r.phase; return ((x % 1) + 1) % 1; });
+      const values = cols.flatMap((c) => c.at.map((n) => y[n]));
+      let range = OPTS.whole ? null : cutRange(values);
+      if (!range && values.length) { const lo = Math.min(...values), hi = Math.max(...values), pad = 0.05 * (hi - lo || 1); range = [lo - pad, hi + pad]; }
+      titles[ri].textContent = r.title;
+      const last = ri === rows.length - 1;
+      cols.forEach((c, ci) => {
+        const node = nodes[ri * cols.length + ci];
+        const x = c.at.map((n) => phase[n]), v = c.at.map((n) => y[n]);
+        const shape = secondEra(c.inst) && c.m >= 0 && sets[c.m].kind === 'LBL' ? 'diamond' : 'circle';
+        const traces = [{ x, y: v, error_y: { type: 'data', array: c.at.map((n) => N.err[n]), visible: true, thickness: 1, width: 0, color: c.colour }, mode: 'markers', type: 'scatter',
+          marker: { size: 4, color: c.colour, symbol: c.at.map((n) => (N.outlier[n] > 0.5 ? `${shape}-open` : shape)) }, text: c.at.map((n) => rjdToDate(N.rjd[n])),
+          hovertemplate: `${c.inst}, %{text}<br>phase %{x:.3f}<br>%{y:.2f} m/s<extra></extra>` }];
+        const far = beyond(x, v, range, c.colour, c.inst);
+        if (far) traces.push(far);
+        // means by tenth of phase, weighted as the search weighs the nights
+        const bins = Array.from({ length: 10 }, () => [0, 0, 0]);
+        c.at.forEach((n, p) => { const w = (1 - N.outlier[n]) / (N.err[n] ** 2 + T.jitter[c.j] ** 2); const b = bins[Math.min(9, Math.floor(10 * x[p]))]; b[0] += w; b[1] += w * v[p]; b[2]++; });
+        const full = bins.map((b, i) => [b, (i + 0.5) / 10]).filter(([b]) => b[2] > 1 && b[0] > 0);
+        traces.push({ x: full.map((q) => q[1]), y: full.map(([b]) => b[1] / b[0]), error_y: { type: 'data', array: full.map(([b]) => 1 / Math.sqrt(b[0])), thickness: 1.5, width: 0, color: INK },
+          mode: 'markers', type: 'scatter', marker: { size: 6, symbol: 'square', color: INK, line: { width: 1, color: '#0c1626' } }, hovertemplate: 'mean %{y:.2f} m/s<extra></extra>' });
+        if (r.k >= 0) traces.push({ x: curveX, y: curveX.map((f) => T.signals[r.k].k * Math.cos(2 * Math.PI * f)), mode: 'lines', type: 'scatter', line: { width: 1.5, color: INK }, hoverinfo: 'skip' });
+        Plotly.react(node, traces, layout({ showlegend: false, margin: { l: ci ? 30 : 40, r: 4, t: 14, b: last ? 30 : 14 },
+          annotations: [{ text: `<span style="color:${c.colour}">●</span> ${c.inst}: ${c.at.length} night${c.at.length > 1 ? 's' : ''}`, xref: 'paper', yref: 'paper', x: 0, y: 1, xanchor: 'left', yanchor: 'bottom', showarrow: false, font: { size: 10 } }],
+          xaxis: Object.assign({ range: [0, 1], showticklabels: last }, last ? { title: { text: 'phase (0: largest velocity)', font: { size: 10 } } } : {}),
+          yaxis: Object.assign({ range, autorange: false }, ci ? {} : { title: { text: 'm/s', font: { size: 10 } } }) }), PLOT_CONFIG);
+      });
+    });
+    eachSaid.textContent = `the ${T.n} nights of the search; rows: ${rows[0].k < 0 ? 'the period folded above, then ' : ''}each signal, the others taken off; columns: each instrument; one scale of velocity per row; white squares: means by tenth of phase, weighted as the search weighs; line: the signal; hollow: an outlier; diamonds: a second era; triangles: beyond the plot`;
   }
 
   function fillIndicators() {
